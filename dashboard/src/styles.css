@@ -409,6 +409,11 @@ body {
   font-size: 12.5px;
 }
 .banner code { color: #ffe6b8; }
+.banner-soft {
+  border-color: rgba(56, 189, 248, 0.28);
+  background: rgba(56, 189, 248, 0.07);
+  color: #a9e3ff;
+}
 
 /* -------------------------------------------------------------------- login */
 .login-wrap { min-height: 100vh; display: grid; place-items: center; padding: 24px; }

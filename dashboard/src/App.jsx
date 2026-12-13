@@ -40,7 +40,11 @@ function useSummary(enabled) {
       setUpdatedAt(Date.now());
       setError(null);
     } catch (err) {
-      setError(err.code === 401 ? { code: 401, message: "sessão expirada" } : { code: 0, message: err.message });
+      setError(
+        err.code === 401
+          ? { code: 401, message: "sessão expirada" }
+          : { code: err.status || 0, message: err.message }
+      );
     } finally {
       setLoading(false);
     }
@@ -618,10 +622,12 @@ export default function App() {
       </header>
 
       {error && error.code !== 401 && (
-        <div className="banner">
-          <TriangleAlert size={15} />
+        <div className={`banner ${data ? "banner-soft" : ""}`}>
+          {data ? <RefreshCw size={15} className="spin" /> : <TriangleAlert size={15} />}
           <span>
-            não consegui falar com o freqtrade: <code>{error.message}</code>
+            {data
+              ? "reconectando com o bot (deploy/restart em andamento) — os números abaixo são da última leitura"
+              : `não consegui falar com o freqtrade ainda: ${error.message}`}
           </span>
         </div>
       )}
