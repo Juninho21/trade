@@ -173,6 +173,7 @@ async def summary() -> dict[str, Any]:
             "trailing_stop": cfg.get("trailing_stop"),
             "version": cfg.get("version"),
             "pairs": pairs,
+            "candles": _candle_window(_num(cfg.get("timeframe_min"), 5)),
         },
         "balance": {
             "total": _num(balance.get("total")),
@@ -252,6 +253,21 @@ def _trade(t: dict[str, Any]) -> dict[str, Any]:
         "stoploss": _num(t.get("stop_loss_abs")),
         "leverage": _num(t.get("leverage"), 1.0),
         "fee_open": _num(t.get("fee_open")),
+    }
+
+
+def _candle_window(timeframe_min: int) -> dict[str, str | int]:
+    tf = max(1, int(timeframe_min or 5))
+    now = datetime.now(timezone.utc)
+    epoch_min = int(now.timestamp() // 60)
+    next_close = ((epoch_min // tf) + 1) * tf
+    last_close = next_close - tf
+    fmt = "%Y-%m-%dT%H:%M:%SZ"
+    return {
+        "timeframe_min": tf,
+        "last_close": datetime.fromtimestamp(last_close * 60, timezone.utc).strftime(fmt),
+        "next_close": datetime.fromtimestamp(next_close * 60, timezone.utc).strftime(fmt),
+        "seconds_to_next": int(next_close * 60 - now.timestamp()),
     }
 
 

@@ -240,12 +240,22 @@ function Confirm({ open, title, body, confirmLabel, onCancel, onConfirm, busy })
   );
 }
 
-function OpenPositions({ trades, onExit, busyId }) {
+function OpenPositions({ trades, onExit, busyId, bot }) {
   if (!trades.length) {
+    const c = bot?.candles || {};
+    const tf = c.timeframe_min || 15;
+    const last = c.last_close ? new Date(c.last_close) : null;
+    const next = c.next_close ? new Date(c.next_close) : null;
+    const hhmm = (d) =>
+      d ? d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "—";
     return (
       <div className="empty">
         <Target size={18} />
-        <span>Nenhuma posição aberta — o bot está monitorando a whitelist.</span>
+        <span>
+          Nenhuma posição aberta. O bot analisa {(bot?.pairs || []).length} pares em {tf}m: a vela
+          atual fecha às <strong>{hhmm(next)}</strong> e é nesse fechamento que ele decide entrar.
+          {last && <> Última vela fechada: {hhmm(last)}.</>}
+        </span>
       </div>
     );
   }
@@ -647,7 +657,7 @@ export default function App() {
               </button>
             )}
           </div>
-          <OpenPositions trades={open} onExit={exitTrade} busyId={busyId} />
+          <OpenPositions trades={open} onExit={exitTrade} busyId={busyId} bot={bot} />
         </section>
 
         <div className="span-2">
