@@ -5,12 +5,13 @@
 set -eu
 
 echo "[entrypoint] iniciando dashboard na porta 8000 ..."
-cd /freqtrade/dashboard
+# --app-dir em vez de cd: o freqtrade precisa rodar com cwd=/freqtrade para achar user_data
 DASH_WEB_DIR=/freqtrade/dashboard/web \
 FREQTRADE_API_URL="http://127.0.0.1:8080" \
 FREQTRADE_API_USER="${FREQTRADE_API_USER:-freqtrader}" \
 FREQTRADE_API_PASSWORD="${FREQTRADE_API_PASSWORD:-${FREQTRADE__API_SERVER__PASSWORD:-}}" \
-python -m uvicorn proxy:app --host 0.0.0.0 --port 8000 --log-level warning --no-access-log &
+python -m uvicorn --app-dir /freqtrade/dashboard proxy:app --host 0.0.0.0 --port 8000 \
+  --log-level warning --no-access-log &
 WEB_PID=$!
 
 echo "[entrypoint] iniciando freqtrade ..."
