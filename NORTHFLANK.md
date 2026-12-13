@@ -6,6 +6,7 @@ Já está no ar, feito via API/MCP com o token do time:
 
 | Item | Valor |
 |---|---|
+| Repositorio | https://github.com/Juninho21/trade |
 | Time / projeto | `juninhomarinho21s-team` / `default` |
 | Região | `southamerica-east` (Osasco/SP) — Binance responde 200, sem 451 |
 | Serviço | `freqtrade-bot` (tipo combined: build + deploy) |
@@ -27,7 +28,7 @@ deve trazer a linha `Using DB` com esse caminho.
 
 O repositório está **público** hoje: o Northflank só conseguiu clonar assim, porque o time
 não tem conta Git vinculada. Para voltar a privado, conecte o GitHub em
-Project → Integrations → Git e depois `gh api -X PATCH repos/Juninho21/trade-freqtrade -F private=true`.
+Project → Integrations → Git e depois `gh api -X PATCH repos/Juninho21/trade -F private=true`.
 
 ---
 
@@ -48,7 +49,7 @@ ambiente de validação.
 
 ## 1. Projeto
 
-1. New project → nome `trade-freqtrade`.
+1. New project → nome `trade`.
 2. Região: **Southamerica East (Osasco)** — não dá para mudar depois.
 3. Create project.
 
