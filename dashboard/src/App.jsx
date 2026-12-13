@@ -225,6 +225,79 @@ function EquityChart({ points }) {
   );
 }
 
+function Sparkline({ points }) {
+  if (!points || points.length < 2) return <div className="spark-empty" />;
+  const w = 200;
+  const h = 44;
+  const vals = points.map((p) => p.cum);
+  const min = Math.min(...vals, 0);
+  const max = Math.max(...vals, 0);
+  const span = max - min || 1;
+  const x = (i) => (i * w) / (points.length - 1);
+  const y = (v) => h - ((v - min) / span) * (h - 4) - 2;
+  const d = points.map((p, i) => `${i === 0 ? "M" : "L"}${x(i).toFixed(1)},${y(p.cum).toFixed(1)}`).join(" ");
+  const up = vals[vals.length - 1] >= 0;
+  return (
+    <svg className="spark" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" aria-hidden="true">
+      <line x1="0" x2={w} y1={y(0)} y2={y(0)} className="spark-zero" />
+      <path d={d} className={up ? "spark-line pos" : "spark-line neg"} />
+    </svg>
+  );
+}
+
+function ProfitCard({ profit, equity, points }) {
+  const total = (profit.realized || 0) + (profit.unrealized || 0);
+  const pct = equity > 0 ? (100 * total) / equity : 0;
+  const signCls = total > 0 ? "pos" : total < 0 ? "neg" : "flat";
+  const scale = Math.min(Math.abs(pct) / 10, 1) * 50; // 10% de equity = barra cheia
+  return (
+    <section className="panel profit-panel">
+      <div className="panel-head">
+        <div>
+          <h2>Lucro</h2>
+          <p className="muted small">realizado + posições abertas</p>
+        </div>
+        <span className={`pill ${total >= 0 ? "pill-ok" : "pill-danger"}`}>
+          {pct >= 0 ? "+" : ""}
+          {pct.toFixed(2)}%
+        </span>
+      </div>
+      <div className="profit-body">
+        <strong className={`profit-hero ${signCls}`}>
+          {total >= 0 ? "+" : "−"}
+          {usd(Math.abs(total))}
+        </strong>
+        <div className="profit-bar" title={`${pct.toFixed(2)}% do equity`}>
+          <span className="profit-zero" />
+          <span
+            className={`profit-fill ${total >= 0 ? "pos" : "neg"}`}
+            style={
+              total >= 0
+                ? { left: "50%", width: `${scale}%` }
+                : { right: "50%", width: `${scale}%` }
+            }
+          />
+        </div>
+        <Sparkline points={points} />
+        <dl className="profit-rows">
+          <div>
+            <dt>realizado</dt>
+            <dd className={sign(profit.realized)}>{usd(profit.realized || 0)}</dd>
+          </div>
+          <div>
+            <dt>em aberto</dt>
+            <dd className={sign(profit.unrealized)}>{usd(profit.unrealized || 0)}</dd>
+          </div>
+          <div>
+            <dt>taxas</dt>
+            <dd className="muted">−{usd(profit.fees || 0)}</dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+  );
+}
+
 function Confirm({ open, title, body, confirmLabel, onCancel, onConfirm, busy }) {
   if (!open) return null;
   return (
@@ -733,6 +806,8 @@ export default function App() {
           <EquityChart points={data?.equity || []} />
         </section>
 
+        <ProfitCard profit={profit} equity={balance.total || 0} points={data?.equity || []} />
+
         <section className="panel actions-panel">
           <div className="panel-head">
             <div>
@@ -836,7 +911,7 @@ export default function App() {
           </dl>
         </section>
 
-        <section className="panel positions-panel span-2">
+        <section className="panel positions-panel span-3">
           <div className="panel-head">
             <div>
               <h2>Posições abertas</h2>
@@ -872,7 +947,7 @@ export default function App() {
           <OpenOrders orders={openOrders} />
         </section>
 
-        <div className="span-2">
+        <div className="span-3">
           <ClosedTrades trades={closed} />
         </div>
       </main>

@@ -146,7 +146,8 @@ async def summary() -> dict[str, Any]:
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail=f"freqtrade indisponivel: {exc}") from exc
 
-    open_trades_norm = [_trade(t) for t in open_trades]
+    open_norm = [_trade(t) for t in open_trades]
+    open_trades_norm = open_norm
     open_orders = [
         {**order, "pair": trade["pair"], "trade_id": trade["id"]}
         for trade in open_trades_norm
@@ -160,6 +161,8 @@ async def summary() -> dict[str, Any]:
 
     wins = [t for t in closed if _closed_pnl(t) > 0]
     losses = [t for t in closed if _closed_pnl(t) < 0]
+    unrealized = sum(t["profit_abs"] for t in open_norm)
+    fees = sum(_num(t.get("fee_open_cost")) + _num(t.get("fee_close_cost")) for t in trades)
     day = next((d for d in daily if _today(d)), {})
     equity_curve = _equity_curve(daily, _num(profit.get("profit_closed_coin")))
 
