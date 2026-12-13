@@ -1,0 +1,100 @@
+# Deploy no Northflank (plano Sandbox, região São Paulo)
+
+Objetivo: serviço 24/7 always-on, com o SQLite de trades em volume persistente, rodando
+em `southamerica-east` (Osasco/SP) para a Binance não responder HTTP 451.
+
+Custo: US$0 enquanto o serviço + volume ficarem abaixo dos US$20/mês do Sandbox
+(0,5 vCPU / 1 GB = US$12 + volume de 5 GB ≈ US$0,58). Exige cartão cadastrado; não há
+cobrança dentro do crédito. O plano Sandbox é explicitamente "não para produção" — é o
+ambiente de validação.
+
+## Pré-requisitos
+
+- Repositório no GitHub com este código (o Northflank builda a partir do git).
+- Conta no Northflank com método de pagamento.
+
+## 1. Projeto
+
+1. New project → nome `trade-freqtrade`.
+2. Região: **Southamerica East (Osasco)** — não dá para mudar depois.
+3. Create project.
+
+## 2. Serviço
+
+1. **Create service** → tipo **Combined service** (build + deploy).
+2. Build source: **GitHub** → autorize o Northflank → escolha o repositório e a branch `main`.
+3. Build type: **Dockerfile**; Dockerfile path: `/Dockerfile`; build context: `/`.
+4. Compute plan: **nf-compute-50** (0,5 vCPU / 1 GB). O próximo plano (1 vCPU / 2 GB) custa
+   US$24 e já estoura o crédito do Sandbox.
+5. Deployment: instâncias **1** (o volume é Single Read/Write, então não escala horizontal).
+6. Advancing: **Never** (não queremos deploy automático sem revisar).
+
+## 3. Porta e health check
+
+1. Ports → **Add port**: nome `api`, protocolo **HTTP**, internal port **8080**,
+   público: **desligado** (privado; o controle será pelo Telegram).
+2. Health checks → **Add health check**: tipo HTTP, porta `api`, path `/api/v1/ping`,
+   intervalo 30s, timeout 10s, falhas 3, initial delay 120s.
+   `/api/v1/ping` é o único endpoint sem autenticação do freqtrade — é o health check certo.
+
+## 4. Volume persistente
+
+1. Project → **Volumes** → **Create volume**: nome `state`, tamanho **5 GB**,
+   access mode **Single Read/Write**.
+2. No serviço → Volumes → **Attach volume**: volume `state`, mount path
+   **/freqtrade/user_data/state**.
+
+Esse diretório é o único dado que precisa sobreviver a restart/deploy: é onde fica
+`tradesv3.dryrun.sqlite` (config usa caminho relativo, e o WORKDIR da imagem é `/freqtrade`).
+
+## 5. Variáveis de ambiente
+
+Copie do `.env` local (Project → Secrets, ou Environment do serviço). Todas como **secret**:
+
+```
+FREQTRADE__API_SERVER__PASSWORD
+FREQTRADE__API_SERVER__JWT_SECRET_KEY
+FREQTRADE__API_SERVER__WS_TOKEN
+```
+
+Opcionais (mesmo padrão `FREQTRADE__<seção>__<chave>`):
+
+```
+FREQTRADE__TELEGRAM__ENABLED=true
+FREQTRADE__TELEGRAM__TOKEN=...
+FREQTRADE__TELEGRAM__CHAT_ID=...
+FREQTRADE__EXCHANGE__KEY=...       # só no nível 2 (testnet) em diante
+FREQTRADE__EXCHANGE__SECRET=...
+```
+
+O freqtrade lê `FREQTRADE__EXCHANGE__KEY` como `exchange.key`; não coloque chave no git.
+
+## 6. Deploy e verificação
+
+1. **Deploy service** → acompanhe o Build (ele puxa `freqtradeorg/freqtrade:stable` e copia
+   `user_data/`).
+2. Logs de runtime devem mostrar, nesta ordem:
+   - `Dry run is enabled`
+   - `Using resolved strategy MomentumRsi`
+   - `Bot heartbeat. PID=..., state='RUNNING'`
+3. Health check deve ficar **healthy** (GET /api/v1/ping = 200).
+4. Estado persistindo: restart o serviço e confirme que o log não recomeça do zero e que
+   o volume continua com o `.sqlite`.
+
+## 7. Controle no dia a dia
+
+Com a porta privada, o controle é pelo **Telegram** (`/status`, `/profit`, `/pause`,
+`/stopbuy`, `/forcesell`) — é o canal recomendado para servidor. A WebUI fica acessível só
+por dentro da plataforma (port forwarding do Northflank, se quiser abrir pontualmente).
+
+## Problemas comuns
+
+- **`unable to open database file`** nos logs → o volume foi montado com dono diferente do
+  usuário `ftuser` (uid 1000) da imagem. Correção: no `Dockerfile`, trocar `USER ftuser` por
+  `USER root` e redeployar (aceitável num bot; o container só roda freqtrade).
+- **Build falha em `COPY --chown=ftuser`** → a imagem base mudou de usuário; remova `--chown`
+  e faça o `chown` no `RUN` que já existe.
+- **OOM / restart em loop** → 1 GB é o mínimo; reduza pares em `exchange.pair_whitelist` ou
+  aumente para o plano de 2 GB (sai do crédito grátis).
+- **HTTP 451 nos logs** → o projeto foi criado em região dos EUA; crie outro projeto em
+  `southamerica-east` (não é possível migrar região depois).

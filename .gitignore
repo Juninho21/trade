@@ -1,0 +1,21 @@
+# Segredos — NUNCA commitar
+.env
+
+# Estado do bot (volume persistente)
+user_data/state/
+user_data/logs/
+user_data/data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.log
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Backtest artifacts
+user_data/backtest_results/
+*.png
