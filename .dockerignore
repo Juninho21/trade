@@ -1,0 +1,9 @@
+dashboard/node_modules
+dashboard/dist
+dashboard/.vite
+.git
+user_data/data
+user_data/state
+user_data/logs
+.venv
+*.sqlite

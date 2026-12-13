@@ -78,5 +78,6 @@
   "logfile": "user_data/logs/freqtrade.log",
   "internals": {
     "process_throttle_secs": 5
-  }
+  },
+  "force_entry_enable": true
 }

@@ -1,0 +1,323 @@
+"""Dashboard proxy: serve a UI e fala com o freqtrade por dentro do container.
+
+- O freqtrade continua escutando so em 127.0.0.1:8080 (porta privada no Northflank).
+- Este app escuta em 0.0.0.0:8000, serve o build do dashboard e expone /api/*.
+- Login proprio (cookie assinado com HMAC); credenciais do freqtrade nunca vao ao browser.
+
+Env:
+  FREQTRADE_API_URL       default http://127.0.0.1:8080
+  FREQTRADE_API_USER      default freqtrader
+  FREQTRADE_API_PASSWORD  obrigatorio para falar com o freqtrade
+  DASH_PASSWORD           senha do dashboard (obrigatorio)
+  DASH_SECRET             chave para assinar o cookie (default derivado da senha)
+  DASH_PORT               default 8000
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import os
+import pathlib
+import secrets
+import time
+from base64 import b64decode
+from datetime import datetime, timezone
+from typing import Any
+
+import httpx
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+FT_URL = os.environ.get("FREQTRADE_API_URL", "http://127.0.0.1:8080").rstrip("/")
+FT_USER = os.environ.get("FREQTRADE_API_USER", "freqtrader")
+FT_PASS = os.environ.get("FREQTRADE_API_PASSWORD") or os.environ.get("FREQTRADE__API_SERVER__PASSWORD", "")
+DASH_PASS = os.environ.get("DASH_PASSWORD", "")
+DASH_SECRET = (os.environ.get("DASH_SECRET") or f"dash::{DASH_PASS}").encode()
+COOKIE = "dash_session"
+SESSION_TTL = 12 * 3600
+WEB_DIR = pathlib.Path(os.environ.get("DASH_WEB_DIR", pathlib.Path(__file__).parent / "web"))
+
+app = FastAPI(title="trade ops dashboard", docs_url=None, redoc_url=None)
+
+
+# --------------------------------------------------------------------- sessão
+def _sign(payload: str) -> str:
+    return hmac.new(DASH_SECRET, payload.encode(), hashlib.sha256).hexdigest()
+
+
+def _make_token() -> str:
+    payload = f"{int(time.time())}.{secrets.token_urlsafe(8)}"
+    return f"{payload}.{_sign(payload)}"
+
+
+def _valid(token: str | None) -> bool:
+    if not token:
+        return False
+    try:
+        ts_str, _nonce, sig = token.split(".", 2)
+        payload = token.rsplit(".", 1)[0]
+        if not hmac.compare_digest(sig, _sign(payload)):
+            return False
+        return int(ts_str) + SESSION_TTL > time.time()
+    except (ValueError, AttributeError):
+        return False
+
+
+def require_session(request: Request) -> None:
+    if not _valid(request.cookies.get(COOKIE)):
+        raise HTTPException(status_code=401, detail="nao autenticado")
+
+
+class LoginBody(BaseModel):
+    password: str
+
+
+@app.post("/api/login")
+def login(body: LoginBody) -> JSONResponse:
+    if not DASH_PASS or not hmac.compare_digest(body.password, DASH_PASS):
+        raise HTTPException(status_code=401, detail="senha invalida")
+    resp = JSONResponse({"ok": True})
+    resp.set_cookie(
+        COOKIE, _make_token(), httponly=True, samesite="lax", max_age=SESSION_TTL, path="/"
+    )
+    return resp
+
+
+@app.post("/api/logout")
+def logout() -> JSONResponse:
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(COOKIE, path="/")
+    return resp
+
+
+# ---------------------------------------------------------------- freqtrade
+def _ft_auth() -> httpx.BasicAuth:
+    return httpx.BasicAuth(FT_USER, FT_PASS)
+
+
+async def ft_get(path: str, params: dict[str, Any] | None = None) -> Any:
+    async with httpx.AsyncClient(base_url=FT_URL, timeout=20, auth=_ft_auth()) as c:
+        r = await c.get(path, params=params)
+        r.raise_for_status()
+        return r.json()
+
+
+async def ft_post(path: str, payload: dict[str, Any] | None = None) -> Any:
+    async with httpx.AsyncClient(base_url=FT_URL, timeout=25, auth=_ft_auth()) as c:
+        r = await c.post(path, json=payload or {})
+        if r.status_code >= 400:
+            detail = r.text[:300]
+            raise HTTPException(status_code=r.status_code, detail=f"freqtrade: {detail}")
+        return r.json() if r.content else {}
+
+
+def _num(value: Any, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _today(entry: Any) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    return str(entry.get("date", "")) == datetime.now(timezone.utc).date().isoformat()
+
+
+def _as_list(payload: Any, key: str) -> list[dict[str, Any]]:
+    if isinstance(payload, list):
+        return payload
+    if isinstance(payload, dict):
+        inner = payload.get(key, payload.get("data", []))
+        if isinstance(inner, list):
+            return inner
+    return []
+
+
+@app.get("/api/summary", dependencies=[Depends(require_session)])
+async def summary() -> dict[str, Any]:
+    started = time.perf_counter()
+    try:
+        cfg, balance, profit, open_trades, trades, daily, pairs = await _gather()
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=502, detail=f"freqtrade {exc.response.status_code}") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"freqtrade indisponivel: {exc}") from exc
+
+    closed = [t for t in trades if not t.get("is_open")]
+    def _closed_pnl(t):
+        return _num(t.get("profit_abs", t.get("close_profit_abs")))
+
+    wins = [t for t in closed if _closed_pnl(t) > 0]
+    losses = [t for t in closed if _closed_pnl(t) < 0]
+    day = next((d for d in daily if _today(d)), {})
+    equity_curve = _equity_curve(daily, _num(profit.get("profit_closed_coin")))
+
+    return {
+        "ok": True,
+        "ts": datetime.now(timezone.utc).isoformat(),
+        "latency_ms": round((time.perf_counter() - started) * 1000, 1),
+        "bot": {
+            "state_hint": cfg.get("state"),
+            "dry_run": cfg.get("dry_run"),
+            "demo_trading": cfg.get("demo_trading"),
+            "strategy": cfg.get("strategy"),
+            "timeframe": cfg.get("timeframe"),
+            "exchange": cfg.get("exchange"),
+            "stake_currency": cfg.get("stake_currency"),
+            "stake_amount": _num(cfg.get("stake_amount")),
+            "max_open_trades": _num(cfg.get("max_open_trades")),
+            "stoploss": _num(cfg.get("stoploss")),
+            "trailing_stop": cfg.get("trailing_stop"),
+            "version": cfg.get("version"),
+            "pairs": pairs,
+        },
+        "balance": {
+            "total": _num(balance.get("total")),
+            "currencies": balance.get("currencies", []),
+        },
+        "profit": {
+            "closed_abs": _num(profit.get("profit_closed_coin")),
+            "closed_pct": _num(profit.get("profit_closed_percent")),
+            "all_abs": _num(profit.get("profit_all_coin")),
+            "all_pct": _num(profit.get("profit_all_percent")),
+            "today_abs": _num(day.get("abs_profit")),
+            "today_pct": _num(day.get("rel_profit")),
+            "closed_trades": int(_num(profit.get("closed_trade_count"))),
+            "wins": len(wins),
+            "losses": len(losses),
+            "winrate": round(100 * len(wins) / len(closed), 1) if closed else 0.0,
+            "best": round(max((_num(t.get("close_profit_abs")) for t in closed), default=0.0), 4),
+            "worst": round(min((_num(t.get("close_profit_abs")) for t in closed), default=0.0), 4),
+        },
+        "open_trades": [_trade(t) for t in open_trades],
+        "closed_trades": [_trade(t) for t in closed][:60],
+        "equity": equity_curve,
+    }
+
+
+async def _gather():
+    cfg = await ft_get("/api/v1/show_config")
+    try:
+        balance = await ft_get("/api/v1/balance")
+    except httpx.HTTPStatusError:
+        balance = {"total": 0, "currencies": []}
+    profit = await ft_get("/api/v1/profit")
+    status = await ft_get("/api/v1/status")
+    trades = await ft_get("/api/v1/trades", {"limit": 200})
+    try:
+        daily = await ft_get("/api/v1/daily", {"timescale": 30})
+    except httpx.HTTPStatusError:
+        daily = []
+    try:
+        pairs_payload = await ft_get("/api/v1/whitelist")
+    except httpx.HTTPStatusError:
+        pairs_payload = {}
+    if isinstance(pairs_payload, dict):
+        pairs = [p for p in pairs_payload.get("whitelist", []) if isinstance(p, str)]
+    elif isinstance(pairs_payload, list):
+        pairs = [p for p in pairs_payload if isinstance(p, str)]
+    else:
+        pairs = []
+    return (
+        cfg,
+        balance,
+        profit,
+        _as_list(status, "trades"),
+        _as_list(trades, "trades"),
+        _as_list(daily, "data"),
+        pairs,
+    )
+
+
+def _trade(t: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": t.get("trade_id"),
+        "pair": t.get("pair"),
+        "is_open": t.get("is_open"),
+        "is_short": t.get("is_short"),
+        "amount": _num(t.get("amount")),
+        "stake": _num(t.get("stake_amount")),
+        "open_rate": _num(t.get("open_rate")),
+        "close_rate": _num(t.get("close_rate")),
+        "current_rate": _num(t.get("current_rate"), _num(t.get("open_rate"))),
+        "profit_abs": _num(t.get("profit_abs", t.get("close_profit_abs"))),
+        "profit_pct": _num(t.get("profit_pct")),
+        "open_date": t.get("open_date"),
+        "close_date": t.get("close_date"),
+        "enter_tag": t.get("enter_tag"),
+        "exit_reason": t.get("exit_reason"),
+        "stoploss": _num(t.get("stop_loss_abs")),
+        "leverage": _num(t.get("leverage"), 1.0),
+        "fee_open": _num(t.get("fee_open")),
+    }
+
+
+def _equity_curve(daily: list[dict[str, Any]], fallback: float) -> list[dict[str, Any]]:
+    if not daily:
+        return []
+    ordered = sorted(daily, key=lambda d: str(d.get("date", "")))
+    cum = 0.0
+    out = []
+    for d in ordered:
+        cum += _num(d.get("abs_profit"))
+        out.append({"date": str(d.get("date")), "day": round(_num(d.get("abs_profit")), 4), "cum": round(cum, 4)})
+    if not out:
+        out.append({"date": "", "day": 0.0, "cum": fallback})
+    return out
+
+
+# ---------------------------------------------------------------- ações
+ACTIONS = {
+    "start": ("/api/v1/start", {}),
+    "stop": ("/api/v1/stop", {}),
+    "pause": ("/api/v1/pause", {}),
+    "resume": ("/api/v1/resume", {}),
+    "stopentry": ("/api/v1/stopentry", {}),
+    "reload": ("/api/v1/reload_config", {}),
+}
+
+
+@app.post("/api/action/{name}", dependencies=[Depends(require_session)])
+async def action(name: str, request: Request) -> dict[str, Any]:
+    body = {}
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        pass
+    if name in ACTIONS:
+        path, payload = ACTIONS[name]
+        return {"ok": True, "result": await ft_post(path, payload)}
+    if name == "forceexit":
+        tradeid = str(body.get("tradeid", "all"))
+        return {"ok": True, "result": await ft_post("/api/v1/forceexit", {"tradeid": tradeid})}
+    if name == "forceenter":
+        pair = body.get("pair")
+        if not pair:
+            raise HTTPException(status_code=400, detail="pair obrigatorio")
+        return {"ok": True, "result": await ft_post("/api/v1/forceenter", {"pair": pair})}
+    raise HTTPException(status_code=404, detail="acao desconhecida")
+
+
+@app.get("/api/health")
+async def health() -> JSONResponse:
+    try:
+        async with httpx.AsyncClient(base_url=FT_URL, timeout=5, auth=_ft_auth()) as c:
+            ok = (await c.get("/api/v1/ping")).status_code == 200
+    except httpx.HTTPError:
+        ok = False
+    return JSONResponse({"ok": ok, "dashboard": True, "freqtrade": ok}, status_code=200 if ok else 503)
+
+
+# ------------------------------------------------------------------ estático
+if WEB_DIR.exists():
+    app.mount("/assets", StaticFiles(directory=WEB_DIR / "assets"), name="assets")
+
+    @app.get("/{full_path:path}")
+    async def spa(full_path: str):
+        candidate = WEB_DIR / full_path
+        if full_path and candidate.is_file():
+            return FileResponse(candidate)
+        return FileResponse(WEB_DIR / "index.html")

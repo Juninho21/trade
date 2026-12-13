@@ -1,0 +1,693 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Activity,
+  ArrowDownRight,
+  ArrowUpRight,
+  CheckCircle2,
+  ChevronDown,
+  LogOut,
+  Pause,
+  Play,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  Square,
+  Target,
+  TriangleAlert,
+  Wallet,
+  X,
+  Zap,
+} from "lucide-react";
+import { api } from "./api";
+import { ago, dateTime, num, pct, sign, usd } from "./format";
+
+const REFRESH_MS = 5000;
+
+/* ------------------------------------------------------------------ hooks */
+function useSummary(enabled) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [updatedAt, setUpdatedAt] = useState(null);
+  const timer = useRef(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const next = await api.summary();
+      setData(next);
+      setUpdatedAt(Date.now());
+      setError(null);
+    } catch (err) {
+      setError(err.code === 401 ? { code: 401, message: "sessão expirada" } : { code: 0, message: err.message });
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!enabled) return undefined;
+    load();
+    timer.current = setInterval(() => {
+      if (document.visibilityState === "visible") load();
+    }, REFRESH_MS);
+    return () => clearInterval(timer.current);
+  }, [enabled, load]);
+
+  return { data, error, loading, updatedAt, reload: load };
+}
+
+function useToasts() {
+  const [items, setItems] = useState([]);
+  const push = useCallback((kind, text) => {
+    const id = Math.random().toString(36).slice(2);
+    setItems((cur) => [...cur, { id, kind, text }]);
+    setTimeout(() => setItems((cur) => cur.filter((t) => t.id !== id)), 5200);
+  }, []);
+  const dismiss = useCallback((id) => setItems((cur) => cur.filter((t) => t.id !== id)), []);
+  return { items, push, dismiss };
+}
+
+/* ------------------------------------------------------------------ login */
+function Login({ onDone }) {
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await api.login(password);
+      onDone();
+    } catch {
+      setError("senha inválida");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="login-wrap">
+      <form className="login-card" onSubmit={submit}>
+        <div className="brand brand-lg">
+          <span className="brand-mark">
+            <Activity size={18} />
+          </span>
+          <div>
+            <strong>trade ops</strong>
+            <span>freqtrade · binance</span>
+          </div>
+        </div>
+        <label htmlFor="pw">Senha do painel</label>
+        <input
+          id="pw"
+          type="password"
+          autoFocus
+          autoComplete="current-password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          placeholder="••••••••"
+        />
+        {error && (
+          <p className="login-error">
+            <TriangleAlert size={14} /> {error}
+          </p>
+        )}
+        <button className="btn btn-primary" disabled={busy || !password}>
+          {busy ? "entrando…" : "entrar"}
+        </button>
+        <p className="login-foot">
+          O painel conversa com o freqtrade por dentro do container. Suas chaves da Binance não
+          passam pelo navegador.
+        </p>
+      </form>
+    </div>
+  );
+}
+
+/* --------------------------------------------------------------------- ui */
+function Pill({ tone = "neutral", children }) {
+  return <span className={`pill pill-${tone}`}>{children}</span>;
+}
+
+function Kpi({ icon: Icon, label, value, hint, tone }) {
+  return (
+    <div className="kpi">
+      <div className="kpi-head">
+        <span className="kpi-icon">
+          <Icon size={15} />
+        </span>
+        <span className="kpi-label">{label}</span>
+      </div>
+      <strong className={`kpi-value ${tone || ""}`}>{value}</strong>
+      {hint && <span className="kpi-hint">{hint}</span>}
+    </div>
+  );
+}
+
+function EquityChart({ points }) {
+  const [hover, setHover] = useState(null);
+  const w = 720;
+  const h = 190;
+  const pad = { l: 8, r: 8, t: 12, b: 20 };
+
+  const flat = !points || points.every((p) => p.cum === 0);
+  if (!points || points.length < 2 || flat) {
+    return (
+      <div className="chart-empty">
+        <Activity size={18} />
+        <span>Sem histórico suficiente ainda — o gráfico aparece após o primeiro dia fechado.</span>
+      </div>
+    );
+  }
+
+  const values = points.map((p) => p.cum);
+  const min = Math.min(...values, 0);
+  const max = Math.max(...values, 0);
+  const span = max - min || 1;
+  const x = (i) => pad.l + (i * (w - pad.l - pad.r)) / (points.length - 1);
+  const y = (v) => pad.t + (1 - (v - min) / span) * (h - pad.t - pad.b);
+  const line = points.map((p, i) => `${i === 0 ? "M" : "L"}${x(i).toFixed(1)},${y(p.cum).toFixed(1)}`).join(" ");
+  const zeroY = y(0).toFixed(1);
+  const area = `${line} L${x(points.length - 1).toFixed(1)},${zeroY} L${pad.l},${zeroY} Z`;
+  const last = points[points.length - 1];
+  const positive = last.cum >= 0;
+
+  return (
+    <div className="chart">
+      <svg
+        viewBox={`0 0 ${w} ${h}`}
+        role="img"
+        aria-label="curva de resultado acumulado"
+        onMouseLeave={() => setHover(null)}
+      >
+        <defs>
+          <linearGradient id="eqFill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={positive ? "#22c55e" : "#ef4444"} stopOpacity="0.35" />
+            <stop offset="100%" stopColor={positive ? "#22c55e" : "#ef4444"} stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        <line x1={pad.l} x2={w - pad.r} y1={y(0)} y2={y(0)} className="chart-zero" />
+        <text x={pad.l + 2} y={y(max) + 10} className="chart-label">{usd(max)}</text>
+        <text x={pad.l + 2} y={y(min) - 3} className="chart-label">{usd(min)}</text>
+        <path d={area} fill="url(#eqFill)" />
+        <path d={line} className={positive ? "chart-line pos" : "chart-line neg"} />
+        {points.map((p, i) => (
+          <rect
+            key={`${p.date}-${i}`}
+            x={x(i) - 6}
+            y={0}
+            width={12}
+            height={h}
+            fill="transparent"
+            onMouseEnter={() => setHover({ ...p, i })}
+          />
+        ))}
+        {hover && (
+          <g>
+            <line x1={x(hover.i)} x2={x(hover.i)} y1={pad.t} y2={h - pad.b} className="chart-cursor" />
+            <circle cx={x(hover.i)} cy={y(hover.cum)} r={3.5} className="chart-dot" />
+          </g>
+        )}
+      </svg>
+      <div className="chart-foot">
+        <span>{hover ? `${hover.date} · dia ${usd(hover.day)}` : "resultado acumulado"}</span>
+        <strong className={sign(last.cum)}>{usd(last.cum)}</strong>
+      </div>
+    </div>
+  );
+}
+
+function Confirm({ open, title, body, confirmLabel, onCancel, onConfirm, busy }) {
+  if (!open) return null;
+  return (
+    <div className="modal-backdrop" onClick={onCancel} role="presentation">
+      <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+        <h3>{title}</h3>
+        <p>{body}</p>
+        <div className="modal-actions">
+          <button className="btn" onClick={onCancel} disabled={busy} type="button">
+            cancelar
+          </button>
+          <button className="btn btn-danger" onClick={onConfirm} disabled={busy} type="button">
+            {busy ? "executando…" : confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function OpenPositions({ trades, onExit, busyId }) {
+  if (!trades.length) {
+    return (
+      <div className="empty">
+        <Target size={18} />
+        <span>Nenhuma posição aberta — o bot está monitorando a whitelist.</span>
+      </div>
+    );
+  }
+  return (
+    <div className="table-scroll">
+      <table className="table">
+        <thead>
+          <tr>
+            <th>par</th>
+            <th className="right">entrada</th>
+            <th className="right">atual</th>
+            <th className="right">stake</th>
+            <th className="right">resultado</th>
+            <th className="right">tempo</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {trades.map((t) => (
+            <tr key={t.id}>
+              <td>
+                <div className="pair">
+                  <span className={`side ${t.is_short ? "short" : "long"}`}>{t.is_short ? "short" : "long"}</span>
+                  <strong>{t.pair}</strong>
+                  {t.enter_tag && <span className="tag">{t.enter_tag}</span>}
+                </div>
+              </td>
+              <td className="right mono">${num(t.open_rate, 4)}</td>
+              <td className="right mono">${num(t.current_rate, 4)}</td>
+              <td className="right mono">{usd(t.stake)}</td>
+              <td className={`right mono ${sign(t.profit_abs)}`}>
+                {pct(t.profit_pct)} <span className="muted">({usd(t.profit_abs)})</span>
+              </td>
+              <td className="right muted">{ago(t.open_date)}</td>
+              <td className="right">
+                <button
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => onExit(t.id)}
+                  disabled={busyId === t.id}
+                  type="button"
+                >
+                  {busyId === t.id ? "saindo…" : "sair"}
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function ClosedTrades({ trades }) {
+  const [query, setQuery] = useState("");
+  const [only, setOnly] = useState("all");
+  const rows = useMemo(() => {
+    const q = query.trim().toUpperCase();
+    return trades
+      .filter((t) => (q ? String(t.pair).includes(q) : true))
+      .filter((t) => (only === "win" ? t.profit_abs > 0 : only === "loss" ? t.profit_abs < 0 : true));
+  }, [trades, query, only]);
+
+  return (
+    <div className="panel">
+      <div className="panel-head">
+        <div>
+          <h2>Operações fechadas</h2>
+          <p className="muted small">últimas {trades.length} · resultado realizado</p>
+        </div>
+        <div className="filters">
+          <div className="search">
+            <Search size={14} />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="filtrar par"
+              aria-label="filtrar por par"
+            />
+          </div>
+          <div className="seg">
+            {[
+              ["all", "todas"],
+              ["win", "ganhas"],
+              ["loss", "perdas"],
+            ].map(([key, label]) => (
+              <button key={key} className={only === key ? "seg-on" : ""} onClick={() => setOnly(key)} type="button">
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+      {rows.length === 0 ? (
+        <div className="empty">
+          <Activity size={18} />
+          <span>Nada por aqui com esse filtro.</span>
+        </div>
+      ) : (
+        <div className="table-scroll">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>par</th>
+                <th>aberta</th>
+                <th>fechada</th>
+                <th className="right">entrada</th>
+                <th className="right">saída</th>
+                <th className="right">resultado</th>
+                <th>motivo</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((t) => (
+                <tr key={`${t.id}-${t.close_date}`}>
+                  <td>
+                    <strong>{t.pair}</strong>
+                  </td>
+                  <td className="muted">{dateTime(t.open_date)}</td>
+                  <td className="muted">{dateTime(t.close_date)}</td>
+                  <td className="right mono">${num(t.open_rate, 4)}</td>
+                  <td className="right mono">${num(t.close_rate, 4)}</td>
+                  <td className={`right mono ${sign(t.profit_abs)}`}>
+                    {usd(t.profit_abs)} <span className="muted">({pct(t.profit_pct)})</span>
+                  </td>
+                  <td>
+                    <span className="tag">{t.exit_reason || "—"}</span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------- app */
+export default function App() {
+  const [authed, setAuthed] = useState(true);
+  const [confirm, setConfirm] = useState(null);
+  const [busy, setBusy] = useState(null);
+  const [busyId, setBusyId] = useState(null);
+  const [pair, setPair] = useState("");
+  const { items, push, dismiss } = useToasts();
+  const { data, error, loading, updatedAt, reload } = useSummary(authed);
+
+  useEffect(() => {
+    if (error?.code === 401) setAuthed(false);
+  }, [error]);
+
+  async function run(name, payload, label) {
+    setBusy(label);
+    try {
+      await api.action(name, payload);
+      push("ok", `${label}: enviado`);
+      reload();
+    } catch (err) {
+      push("err", `${label}: ${err.message}`);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function exitTrade(id) {
+    setBusyId(id);
+    try {
+      await api.action("forceexit", { tradeid: String(id) });
+      push("ok", `saída da trade ${id} enviada`);
+      reload();
+    } catch (err) {
+      push("err", `saída: ${err.message}`);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  if (!authed) {
+    return (
+      <Login
+        onDone={() => {
+          setAuthed(true);
+          reload();
+        }}
+      />
+    );
+  }
+
+  const bot = data?.bot || {};
+  const profit = data?.profit || {};
+  const balance = data?.balance || {};
+  const open = data?.open_trades || [];
+  const closed = data?.closed_trades || [];
+  const state = bot.state_hint || (open.length ? "running" : "—");
+  const live = bot.dry_run === false;
+  const exposure = open.reduce((acc, t) => acc + (t.stake || 0), 0);
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="brand">
+          <span className="brand-mark">
+            <Activity size={18} />
+          </span>
+          <div>
+            <strong>trade ops</strong>
+            <span>
+              {bot.exchange || "binance"} · {bot.strategy || "—"}
+            </span>
+          </div>
+        </div>
+
+        <div className="chips">
+          <Pill tone={live ? "danger" : "info"}>{live ? "conta real" : "dry-run"}</Pill>
+          <Pill tone={state === "running" ? "ok" : "warn"}>{state}</Pill>
+          <Pill tone="neutral">{bot.timeframe || "—"}</Pill>
+          <Pill tone="neutral">{usd(bot.stake_amount ?? 0, 0)}/trade</Pill>
+        </div>
+
+        <div className="top-actions">
+          <span className="sync">
+            {error ? <Pill tone="danger">sem dados</Pill> : <>atualizado {updatedAt ? ago(new Date(updatedAt).toISOString()) : "—"} atrás</>}
+          </span>
+          <button className="icon-btn" onClick={reload} title="atualizar agora" aria-label="atualizar" type="button">
+            <RefreshCw size={15} className={loading ? "spin" : ""} />
+          </button>
+          <button
+            className="icon-btn"
+            onClick={async () => {
+              await api.logout();
+              setAuthed(false);
+            }}
+            title="sair"
+            aria-label="sair"
+            type="button"
+          >
+            <LogOut size={15} />
+          </button>
+        </div>
+      </header>
+
+      {error && error.code !== 401 && (
+        <div className="banner">
+          <TriangleAlert size={15} />
+          <span>
+            não consegui falar com o freqtrade: <code>{error.message}</code>
+          </span>
+        </div>
+      )}
+
+      <main className="grid">
+        <section className="kpis">
+          <Kpi
+            icon={Wallet}
+            label="Equity"
+            value={usd(balance.total)}
+            hint={`${balance.currencies?.length || 0} ${(balance.currencies?.length || 0) === 1 ? "moeda" : "moedas"}`}
+          />
+          <Kpi
+            icon={profit.all_abs >= 0 ? ArrowUpRight : ArrowDownRight}
+            label="Resultado total"
+            value={usd(profit.all_abs)}
+            hint={pct(profit.all_pct)}
+            tone={sign(profit.all_abs)}
+          />
+          <Kpi
+            icon={Zap}
+            label="Hoje"
+            value={usd(profit.today_abs)}
+            hint={pct(profit.today_pct)}
+            tone={sign(profit.today_abs)}
+          />
+          <Kpi
+            icon={Target}
+            label="Taxa de acerto"
+            value={`${profit.winrate ?? 0}%`}
+            hint={`${profit.wins ?? 0}W · ${profit.losses ?? 0}L`}
+          />
+          <Kpi
+            icon={Activity}
+            label="Posições abertas"
+            value={`${open.length}/${bot.max_open_trades ?? "—"}`}
+            hint={`${usd(exposure)} expostos`}
+          />
+          <Kpi
+            icon={ShieldAlert}
+            label="Melhor / pior"
+            value={usd(profit.best ?? 0)}
+            hint={`pior ${usd(profit.worst ?? 0)}`}
+          />
+        </section>
+
+        <section className="panel chart-panel">
+          <div className="panel-head">
+            <div>
+              <h2>Curva de resultado</h2>
+              <p className="muted small">acumulado por dia (últimos 30)</p>
+            </div>
+            <strong className={sign(profit.all_abs)}>{usd(profit.all_abs)}</strong>
+          </div>
+          <EquityChart points={data?.equity || []} />
+        </section>
+
+        <section className="panel actions-panel">
+          <div className="panel-head">
+            <div>
+              <h2>Controle</h2>
+              <p className="muted small">ações valem para o bot em produção</p>
+            </div>
+          </div>
+          <div className="actions">
+            <button className="btn" onClick={() => run("start", {}, "iniciar")} disabled={Boolean(busy)} type="button">
+              <Play size={14} /> iniciar
+            </button>
+            <button className="btn" onClick={() => run("pause", {}, "pausar")} disabled={Boolean(busy)} type="button">
+              <Pause size={14} /> pausar
+            </button>
+            <button className="btn" onClick={() => run("resume", {}, "retomar")} disabled={Boolean(busy)} type="button">
+              <CheckCircle2 size={14} /> retomar
+            </button>
+            <button
+              className="btn"
+              onClick={() => run("stopentry", {}, "parar entradas")}
+              disabled={Boolean(busy)}
+              type="button"
+            >
+              <ChevronDown size={14} /> parar entradas
+            </button>
+            <button
+              className="btn btn-danger"
+              onClick={() =>
+                setConfirm({
+                  title: "Encerrar o bot?",
+                  body: "O processo para de operar. Posições abertas continuam abertas na exchange até você sair delas.",
+                  label: "encerrar",
+                  action: () => run("stop", {}, "encerrar"),
+                })
+              }
+              disabled={Boolean(busy)}
+              type="button"
+            >
+              <Square size={14} /> encerrar
+            </button>
+          </div>
+          <div className="enter-row">
+            <select value={pair} onChange={(e) => setPair(e.target.value)} aria-label="par para entrada manual">
+              <option value="">entrada manual…</option>
+              {(bot.pairs || []).map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+            <button
+              className="btn"
+              disabled={!pair || Boolean(busy)}
+              onClick={() => run("forceenter", { pair }, `entrar em ${pair}`)}
+              type="button"
+            >
+              <Zap size={14} /> entrar
+            </button>
+          </div>
+          <dl className="facts">
+            <div>
+              <dt>pares</dt>
+              <dd>{(bot.pairs || []).join(" · ") || "—"}</dd>
+            </div>
+            <div>
+              <dt>stoploss</dt>
+              <dd>{pct((bot.stoploss || 0) * 100)}</dd>
+            </div>
+            <div>
+              <dt>latência</dt>
+              <dd>{data?.latency_ms ?? "—"} ms</dd>
+            </div>
+          </dl>
+        </section>
+
+        <section className="panel positions-panel span-2">
+          <div className="panel-head">
+            <div>
+              <h2>Posições abertas</h2>
+              <p className="muted small">resultado não realizado, atualizado a cada {REFRESH_MS / 1000}s</p>
+            </div>
+            {open.length > 0 && (
+              <button
+                className="btn btn-ghost btn-sm"
+                onClick={() =>
+                  setConfirm({
+                    title: "Sair de todas as posições?",
+                    body: `Serão enviadas ${open.length} ordem(ns) de saída a mercado.`,
+                    label: "sair de todas",
+                    action: () => run("forceexit", { tradeid: "all" }, "sair de todas"),
+                  })
+                }
+                type="button"
+              >
+                sair de todas
+              </button>
+            )}
+          </div>
+          <OpenPositions trades={open} onExit={exitTrade} busyId={busyId} />
+        </section>
+
+        <div className="span-2">
+          <ClosedTrades trades={closed} />
+        </div>
+      </main>
+
+      <footer className="foot">
+        <span>
+          freqtrade {bot.version || ""} · {live ? "conta real" : "dry-run"} · atualiza a cada{" "}
+          {REFRESH_MS / 1000}s
+        </span>
+        <span>{data?.ts ? `dados de ${dateTime(data.ts)}` : ""}</span>
+      </footer>
+
+      <Confirm
+        open={Boolean(confirm)}
+        title={confirm?.title}
+        body={confirm?.body}
+        confirmLabel={confirm?.label}
+        busy={Boolean(busy)}
+        onCancel={() => setConfirm(null)}
+        onConfirm={() => {
+          const action = confirm?.action;
+          setConfirm(null);
+          action?.();
+        }}
+      />
+
+      <div className="toasts">
+        {items.map((t) => (
+          <div key={t.id} className={`toast ${t.kind === "err" ? "toast-err" : "toast-ok"}`}>
+            {t.kind === "err" ? <TriangleAlert size={14} /> : <CheckCircle2 size={14} />}
+            <span>{t.text}</span>
+            <button onClick={() => dismiss(t.id)} aria-label="fechar" type="button">
+              <X size={12} />
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

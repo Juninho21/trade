@@ -19,3 +19,7 @@ __pycache__/
 # Backtest artifacts
 user_data/backtest_results/
 *.png
+
+# dashboard
+dashboard/node_modules/
+dashboard/dist/

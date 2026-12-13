@@ -1,0 +1,34 @@
+const JSON_HEADERS = { "Content-Type": "application/json" };
+
+async function request(path, options = {}) {
+  const res = await fetch(path, { credentials: "same-origin", ...options });
+  if (res.status === 401) {
+    const err = new Error("unauthorized");
+    err.code = 401;
+    throw err;
+  }
+  if (!res.ok) {
+    let detail = res.statusText;
+    try {
+      const body = await res.json();
+      detail = body.detail || body.message || detail;
+    } catch {
+      /* corpo não-JSON */
+    }
+    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+  }
+  return res.json();
+}
+
+export const api = {
+  login: (password) =>
+    request("/api/login", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ password }) }),
+  logout: () => request("/api/logout", { method: "POST" }),
+  summary: () => request("/api/summary"),
+  action: (name, payload = {}) =>
+    request(`/api/action/${name}`, {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(payload),
+    }),
+};
