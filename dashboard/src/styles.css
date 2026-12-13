@@ -140,6 +140,7 @@ body {
 .profit-bar { position: relative; height: 8px; border-radius: 99px; background: #10161e; overflow: hidden; }
 .profit-zero { position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: #2b3646; }
 .profit-fill { position: absolute; top: 0; bottom: 0; border-radius: 99px; transition: width 0.4s ease; }
+.profit-fill { min-width: 3px; }
 .profit-fill.pos { background: linear-gradient(90deg, rgba(34,197,94,0.55), #22c55e); }
 .profit-fill.neg { background: linear-gradient(270deg, rgba(240,82,82,0.55), #f05252); }
 .spark { width: 100%; height: 46px; display: block; }
@@ -262,6 +263,7 @@ body {
 
 /* ------------------------------------------------------------------ chart */
 .chart-panel { min-height: 300px; display: flex; flex-direction: column; }
+.chart-panel:has(.chart-empty) { min-height: 0; }
 .chart { padding: 4px 10px 12px; flex: 1; display: flex; flex-direction: column; justify-content: center; }
 .chart svg { width: 100%; height: 196px; display: block; }
 .chart-zero { stroke: #26303e; stroke-width: 1; stroke-dasharray: 3 4; }
@@ -541,6 +543,7 @@ body {
 .profit-bar { position: relative; height: 8px; border-radius: 99px; background: #10161e; overflow: hidden; }
 .profit-zero { position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: #2b3646; }
 .profit-fill { position: absolute; top: 0; bottom: 0; border-radius: 99px; transition: width 0.4s ease; }
+.profit-fill { min-width: 3px; }
 .profit-fill.pos { background: linear-gradient(90deg, rgba(34,197,94,0.55), #22c55e); }
 .profit-fill.neg { background: linear-gradient(270deg, rgba(240,82,82,0.55), #f05252); }
 .spark { width: 100%; height: 46px; display: block; }
@@ -569,6 +572,7 @@ body {
 .profit-bar { position: relative; height: 8px; border-radius: 99px; background: #10161e; overflow: hidden; }
 .profit-zero { position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: #2b3646; }
 .profit-fill { position: absolute; top: 0; bottom: 0; border-radius: 99px; transition: width 0.4s ease; }
+.profit-fill { min-width: 3px; }
 .profit-fill.pos { background: linear-gradient(90deg, rgba(34,197,94,0.55), #22c55e); }
 .profit-fill.neg { background: linear-gradient(270deg, rgba(240,82,82,0.55), #f05252); }
 .spark { width: 100%; height: 46px; display: block; }
