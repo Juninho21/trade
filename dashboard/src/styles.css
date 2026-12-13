@@ -125,12 +125,21 @@ body {
 /* ------------------------------------------------------------------- grid */
 .grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr) minmax(0, 0.85fr);
+  grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: 16px;
-  align-items: start;
+  align-items: stretch;
 }
-.span-2 { grid-column: 1 / -1; }
-.span-3 { grid-column: 1 / -1; }
+.span-2, .span-3, .span-12 { grid-column: 1 / -1; }
+
+/* linha 1: candles (8) + coluna lateral com lucro e controles (4) */
+.candles-panel { grid-column: span 8; display: flex; flex-direction: column; min-height: 470px; }
+.candles-panel .candles { flex: 1; height: auto; min-height: 380px; }
+.side-stack { grid-column: span 4; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.side-stack .panel { flex: 1 1 auto; }
+
+/* linha 2: posicoes (7) + curva (5) */
+.positions-panel { grid-column: span 7; }
+.chart-panel { grid-column: span 5; }
 
 .profit-panel { display: flex; flex-direction: column; }
 .profit-body { padding: 4px 16px 16px; display: flex; flex-direction: column; gap: 12px; }

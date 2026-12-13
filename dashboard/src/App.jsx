@@ -747,7 +747,7 @@ export default function App() {
           />
         </section>
 
-        <section className="panel candles-panel span-2">
+        <section className="panel candles-panel">
           <div className="panel-head">
             <div>
               <h2>Gráfico de candles</h2>
@@ -795,18 +795,8 @@ export default function App() {
           </div>
         </section>
 
-        <section className="panel chart-panel">
-          <div className="panel-head">
-            <div>
-              <h2>Curva de resultado</h2>
-              <p className="muted small">acumulado por dia (últimos 30)</p>
-            </div>
-            <strong className={sign(profit.all_abs)}>{usd(profit.all_abs)}</strong>
-          </div>
-          <EquityChart points={data?.equity || []} />
-        </section>
-
-        <ProfitCard profit={profit} equity={balance.total || 0} points={data?.equity || []} />
+        <div className="side-stack">
+          <ProfitCard profit={profit} equity={balance.total || 0} points={data?.equity || []} />
 
         <section className="panel actions-panel">
           <div className="panel-head">
@@ -909,9 +899,10 @@ export default function App() {
               </dd>
             </div>
           </dl>
-        </section>
+          </section>
+        </div>
 
-        <section className="panel positions-panel span-3">
+        <section className="panel positions-panel">
           <div className="panel-head">
             <div>
               <h2>Posições abertas</h2>
@@ -947,7 +938,18 @@ export default function App() {
           <OpenOrders orders={openOrders} />
         </section>
 
-        <div className="span-3">
+        <section className="panel chart-panel">
+          <div className="panel-head">
+            <div>
+              <h2>Curva de resultado</h2>
+              <p className="muted small">acumulado por dia (últimos 30)</p>
+            </div>
+            <strong className={sign(profit.all_abs)}>{usd(profit.all_abs)}</strong>
+          </div>
+          <EquityChart points={data?.equity || []} />
+        </section>
+
+        <div className="span-12">
           <ClosedTrades trades={closed} />
         </div>
       </main>
