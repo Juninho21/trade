@@ -317,6 +317,57 @@ async def action(name: str, request: Request) -> dict[str, Any]:
     raise HTTPException(status_code=404, detail="acao desconhecida")
 
 
+CANDLE_COLUMNS = [
+    "date", "open", "high", "low", "close", "volume",
+    "ema_fast", "ema_slow", "rsi", "enter_long", "exit_long",
+]
+
+
+@app.get("/api/candles", dependencies=[Depends(require_session)])
+async def candles(pair: str, limit: int = 160) -> dict[str, Any]:
+    """Candles analisados pelo freqtrade (já com indicadores e sinais da estratégia)."""
+    limit = max(30, min(int(limit), 500))
+    try:
+        cfg = await ft_get("/api/v1/show_config")
+        tf = cfg.get("timeframe") or "15m"
+        payload = await ft_post(
+            "/api/v1/pair_candles",
+            {"pair": pair, "timeframe": tf, "limit": limit, "columns": CANDLE_COLUMNS},
+        )
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=502, detail=f"freqtrade {exc.response.status_code}") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"freqtrade indisponivel: {exc}") from exc
+
+    cols = payload.get("columns", [])
+    idx = {name: i for i, name in enumerate(cols)}
+    rows = []
+    for raw in payload.get("data", []):
+        def pick(name):
+            i = idx.get(name)
+            return raw[i] if i is not None and i < len(raw) else None
+
+        def num_or_none(value):
+            return None if value is None else _num(value)
+
+        rows.append(
+            {
+                "t": pick("date"),
+                "o": _num(pick("open")),
+                "h": _num(pick("high")),
+                "l": _num(pick("low")),
+                "c": _num(pick("close")),
+                "v": _num(pick("volume")),
+                "ema_fast": num_or_none(pick("ema_fast")),
+                "ema_slow": num_or_none(pick("ema_slow")),
+                "rsi": num_or_none(pick("rsi")),
+                "enter": _num(pick("enter_long")) == 1,
+                "exit": _num(pick("exit_long")) == 1,
+            }
+        )
+    return {"pair": pair, "timeframe": tf, "candles": rows}
+
+
 @app.get("/api/health")
 async def health() -> JSONResponse:
     try:

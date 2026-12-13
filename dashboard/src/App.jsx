@@ -19,6 +19,7 @@ import {
   Zap,
 } from "lucide-react";
 import { api } from "./api";
+import CandlesChart from "./CandlesChart";
 import { ago, dateTime, num, pct, sign, usd } from "./format";
 
 const REFRESH_MS = 5000;
@@ -407,6 +408,56 @@ export default function App() {
     if (error?.code === 401) setAuthed(false);
   }, [error]);
 
+  // ---- gráfico de candles: pares com posição aberta vêm primeiro
+  const [chartPair, setChartPair] = useState(null);
+  const [candles, setCandles] = useState([]);
+  const [candlesError, setCandlesError] = useState(null);
+
+  const openTrades = data?.open_trades || [];
+  const allTrades = useMemo(
+    () => [...(data?.open_trades || []), ...(data?.closed_trades || [])],
+    [data?.open_trades, data?.closed_trades]
+  );
+  const openByPair = useMemo(() => {
+    const map = {};
+    for (const t of openTrades) map[t.pair] = t;
+    return map;
+  }, [openTrades]);
+
+  const chartPairs = useMemo(() => {
+    const withPos = openTrades.map((t) => t.pair);
+    const rest = (data?.bot?.pairs || []).filter((p) => !withPos.includes(p));
+    return [...new Set([...withPos, ...rest])];
+  }, [openTrades, data?.bot?.pairs]);
+
+  useEffect(() => {
+    if (chartPairs.length && (!chartPair || !chartPairs.includes(chartPair))) {
+      setChartPair(chartPairs[0]);
+    }
+  }, [chartPairs, chartPair]);
+
+  useEffect(() => {
+    if (!chartPair) return undefined;
+    let alive = true;
+    const load = async () => {
+      try {
+        const res = await api.candles(chartPair, 180);
+        if (alive) {
+          setCandles(res.candles || []);
+          setCandlesError(null);
+        }
+      } catch (err) {
+        if (alive) setCandlesError(err.message);
+      }
+    };
+    load();
+    const id = setInterval(load, 20000);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, [chartPair]);
+
   async function run(name, payload, label) {
     setBusy(label);
     try {
@@ -546,6 +597,54 @@ export default function App() {
             value={usd(profit.best ?? 0)}
             hint={`pior ${usd(profit.worst ?? 0)}`}
           />
+        </section>
+
+        <section className="panel candles-panel span-2">
+          <div className="panel-head">
+            <div>
+              <h2>Gráfico de candles</h2>
+              <p className="muted small">
+                {chartPair || "—"} · {bot.timeframe || "—"} · EMA21 / EMA55 · sinais da estratégia
+              </p>
+            </div>
+            <div className="pair-tabs">
+              {chartPairs.map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  className={`pair-tab ${chartPair === p ? "on" : ""} ${openByPair[p] ? "has-pos" : ""}`}
+                  onClick={() => setChartPair(p)}
+                >
+                  {openByPair[p] && <span className="dot" />}
+                  {p.replace("/USDT", "")}
+                </button>
+              ))}
+            </div>
+          </div>
+          {candlesError ? (
+            <div className="empty">
+              <TriangleAlert size={18} />
+              <span>não consegui carregar os candles: {candlesError}</span>
+            </div>
+          ) : (
+            <CandlesChart
+              candles={candles}
+              position={openByPair[chartPair]}
+              trades={allTrades.filter((t) => t.pair === chartPair)}
+            />
+          )}
+          <div className="candles-legend">
+            <span><i className="sw fast" /> EMA21</span>
+            <span><i className="sw slow" /> EMA55</span>
+            <span><i className="sw up" /> candle de alta</span>
+            <span><i className="sw down" /> candle de baixa</span>
+            {openByPair[chartPair] && (
+              <span className="pos-mark">
+                posição aberta a ${num(openByPair[chartPair].open_rate, 4)} ·{" "}
+                {pct(openByPair[chartPair].profit_pct)}
+              </span>
+            )}
+          </div>
         </section>
 
         <section className="panel chart-panel">

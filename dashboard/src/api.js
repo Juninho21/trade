@@ -25,6 +25,8 @@ export const api = {
     request("/api/login", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ password }) }),
   logout: () => request("/api/logout", { method: "POST" }),
   summary: () => request("/api/summary"),
+  candles: (pair, limit = 180) =>
+    request(`/api/candles?pair=${encodeURIComponent(pair)}&limit=${limit}`),
   action: (name, payload = {}) =>
     request(`/api/action/${name}`, {
       method: "POST",
