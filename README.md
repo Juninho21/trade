@@ -64,9 +64,12 @@ a `docker compose down`/`up`. A porta fica exposta só em 127.0.0.1.
 
 ## Deploy
 
-Ver [NORTHFLANK.md](NORTHFLANK.md). Resumo: serviço a partir deste repositório (build pelo
-`Dockerfile`), região `southamerica-east` (Osasco/SP), porta 8080 privada com health check
-em `/api/v1/ping`, volume em `/freqtrade/user_data/state`, segredos por variável de ambiente.
+No ar em 13/dez/2026 no Northflank, região São Paulo: serviço `freqtrade-bot`, plano
+nf-compute-50, porta 8080 privada, health check em `/api/v1/ping`, dry-run com trade aberto.
+Detalhes e o passo a passo para reproduzir: [NORTHFLANK.md](NORTHFLANK.md).
+
+Falta só o volume persistente (o token usado não tem a permissão de volumes).
+
 
 ## Níveis de operação
 

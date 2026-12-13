@@ -1,5 +1,40 @@
 # Deploy no Northflank (plano Sandbox, região São Paulo)
 
+## Estado real do deploy (13/dez/2026)
+
+Já está no ar, feito via API/MCP com o token do time:
+
+| Item | Valor |
+|---|---|
+| Time / projeto | `juninhomarinho21s-team` / `default` |
+| Região | `southamerica-east` (Osasco/SP) — Binance responde 200, sem 451 |
+| Serviço | `freqtrade-bot` (tipo combined: build + deploy) |
+| Plano | `nf-compute-50` (0,5 vCPU / 1 GB, US$12/mês) + build `nf-compute-400-16` (cobrado só durante o build) |
+| Porta | 8080 HTTP **privada** (`api--freqtrade-bot--mnq6nzmv44pp.code.run`) |
+| Health check | readinessProbe HTTP `GET /api/v1/ping`, initialDelay 120s, período 30s |
+| Instâncias | 1 |
+| Build | commit `f3b8c30` → SUCCESS (~1 min) |
+| Runtime | `Bot heartbeat ... state='RUNNING'`, trade dry-run aberto em SOL/USDT |
+| Volume persistente | **pendente** — o token não tem a permissão `Project > Volumes > General > Create` |
+
+Para fechar a persistência, adicione essa permissão (e `... > Read`) ao papel
+`Harness project automation` (ou gere um token de papel com volumes), e então:
+
+1. criar volume `state` 5 GB, `ReadWriteOnce`, mount `/freqtrade/user_data/state`;
+2. anexar ao serviço `freqtrade-bot`;
+3. redeploy (o bot recria o SQLite no volume; o histórico anterior é descartado uma vez).
+
+Enquanto isso o bot grava o SQLite no disco efêmero do container: restart/deploy zera o
+histórico de trades, mas a operação (dry-run) continua funcionando.
+
+O repositório está **público** hoje: o Northflank só conseguiu clonar assim, porque o time
+não tem conta Git vinculada. Para voltar a privado, conecte o GitHub em
+Project → Integrations → Git e depois `gh api -X PATCH repos/Juninho21/trade-freqtrade -F private=true`.
+
+---
+
+Passo a passo original (para reproduzir em outro projeto/time):
+
 Objetivo: serviço 24/7 always-on, com o SQLite de trades em volume persistente, rodando
 em `southamerica-east` (Osasco/SP) para a Binance não responder HTTP 451.
 
