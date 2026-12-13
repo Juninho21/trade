@@ -98,5 +98,14 @@
   "internals": {
     "process_throttle_secs": 5
   },
-  "force_entry_enable": true
+  "force_entry_enable": true,
+  "order_types": {
+    "entry": "market",
+    "exit": "limit",
+    "emergency_exit": "market",
+    "force_exit": "market",
+    "force_entry": "market",
+    "stoploss": "market",
+    "stoploss_on_exchange": false
+  }
 }
