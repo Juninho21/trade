@@ -403,7 +403,9 @@ async def health() -> JSONResponse:
             ok = (await c.get("/api/v1/ping")).status_code == 200
     except httpx.HTTPError:
         ok = False
-    return JSONResponse({"ok": ok, "dashboard": True, "freqtrade": ok}, status_code=200 if ok else 503)
+    # 200 sempre: o processo do dashboard está vivo. O estado do freqtrade vai no corpo,
+    # e quem garante reinício do bot é o entrypoint (container morre se o freqtrade sair).
+    return JSONResponse({"ok": True, "dashboard": True, "freqtrade": ok})
 
 
 # ------------------------------------------------------------------ estático

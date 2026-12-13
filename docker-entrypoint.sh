@@ -1,31 +1,8 @@
 #!/bin/sh
-# Sobe o freqtrade (API em 8080, só local) e o dashboard (8000, público).
+# Sobe o dashboard (8000, público) e o freqtrade (8080, só local).
+# O dashboard começa primeiro para o pod ficar pronto rápido; ele mostra
+# "reconectando" até a API do bot responder.
 set -eu
-
-echo "[entrypoint] iniciando freqtrade ..."
-freqtrade trade \
-  --config /freqtrade/user_data/config.json \
-  --strategy MomentumRsi &
-FT_PID=$!
-
-cleanup() {
-  echo "[entrypoint] encerrando ..."
-  kill -TERM "$FT_PID" 2>/dev/null || true
-  kill -TERM "${WEB_PID:-}" 2>/dev/null || true
-  wait 2>/dev/null || true
-  exit 0
-}
-trap cleanup TERM INT
-
-# espera a API do freqtrade aceitar conexão (máx ~90s)
-i=0
-while [ "$i" -lt 90 ]; do
-  if python -c "import socket,sys; s=socket.socket(); s.settimeout(1); sys.exit(0 if s.connect_ex(('127.0.0.1',8080))==0 else 1)" 2>/dev/null; then
-    break
-  fi
-  i=$((i + 1))
-  sleep 1
-done
 
 echo "[entrypoint] iniciando dashboard na porta 8000 ..."
 cd /freqtrade/dashboard
@@ -36,7 +13,21 @@ FREQTRADE_API_PASSWORD="${FREQTRADE_API_PASSWORD:-${FREQTRADE__API_SERVER__PASSW
 python -m uvicorn proxy:app --host 0.0.0.0 --port 8000 --log-level warning --no-access-log &
 WEB_PID=$!
 
-# se o freqtrade morrer, o container sai (o orquestrador reinicia)
+echo "[entrypoint] iniciando freqtrade ..."
+freqtrade trade \
+  --config /freqtrade/user_data/config.json \
+  --strategy MomentumRsi &
+FT_PID=$!
+
+cleanup() {
+  echo "[entrypoint] encerrando ..."
+  kill -TERM "$FT_PID" 2>/dev/null || true
+  kill -TERM "$WEB_PID" 2>/dev/null || true
+  wait 2>/dev/null || true
+  exit 0
+}
+trap cleanup TERM INT
+
 wait "$FT_PID"
 STATUS=$?
 echo "[entrypoint] freqtrade saiu com status $STATUS"
