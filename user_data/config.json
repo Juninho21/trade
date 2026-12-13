@@ -44,7 +44,18 @@
       ".*UP/USDT",
       ".*DOWN/USDT",
       ".*BULL/USDT",
-      ".*BEAR/USDT"
+      ".*BEAR/USDT",
+      "USDC/USDT",
+      "FDUSD/USDT",
+      "TUSD/USDT",
+      "USDP/USDT",
+      "DAI/USDT",
+      "USD1/USDT",
+      "RLUSD/USDT",
+      "RWUSD/USDT",
+      "BUSD/USDT",
+      "AEUR/USDT",
+      "EUR/USDT"
     ]
   },
   "pairlists": [
