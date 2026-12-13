@@ -39,12 +39,7 @@
     "secret": "",
     "ccxt_config": {},
     "ccxt_async_config": {},
-    "pair_whitelist": [
-      "BTC/USDT",
-      "ETH/USDT",
-      "SOL/USDT",
-      "BNB/USDT"
-    ],
+    "pair_whitelist": [],
     "pair_blacklist": [
       ".*UP/USDT",
       ".*DOWN/USDT",
@@ -54,7 +49,20 @@
   },
   "pairlists": [
     {
-      "method": "StaticPairList"
+      "method": "VolumePairList",
+      "number_assets": 25,
+      "sort_key": "quoteVolume",
+      "refresh_period": 1800
+    },
+    {
+      "method": "PriceFilter",
+      "low_price_ratio": 0.01,
+      "min_price": 0.0001,
+      "max_price": 200000
+    },
+    {
+      "method": "SpreadFilter",
+      "max_spread_ratio": 0.01
     }
   ],
   "telegram": {
