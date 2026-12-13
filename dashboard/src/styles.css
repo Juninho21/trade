@@ -259,6 +259,7 @@ body {
   color: var(--muted);
 }
 .chart-empty {
+  flex: 1;
   display: flex;
   align-items: center;
   gap: 9px;
