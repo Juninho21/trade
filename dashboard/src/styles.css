@@ -240,7 +240,8 @@ body {
 .facts dd { margin: 3px 0 0; font-size: 11.5px; color: var(--text); word-break: break-word; }
 
 /* ------------------------------------------------------------------ chart */
-.chart { padding: 4px 10px 12px; }
+.chart-panel { min-height: 300px; display: flex; flex-direction: column; }
+.chart { padding: 4px 10px 12px; flex: 1; display: flex; flex-direction: column; justify-content: center; }
 .chart svg { width: 100%; height: 196px; display: block; }
 .chart-zero { stroke: #26303e; stroke-width: 1; stroke-dasharray: 3 4; }
 .chart-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
@@ -261,10 +262,13 @@ body {
   display: flex;
   align-items: center;
   gap: 9px;
-  padding: 26px 18px 30px;
+  padding: 22px 18px 26px;
   color: var(--muted);
   font-size: 12px;
+  line-height: 1.5;
 }
+.chart-empty span { min-width: 0; flex: 1; }
+.chart-empty svg { flex: none; }
 
 /* ------------------------------------------------------------------ table */
 .table-scroll { max-height: 420px; overflow: auto; }
