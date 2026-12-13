@@ -49,6 +49,24 @@ docker compose logs -f
 O volume do compose monta `./user_data/state` e `./user_data/logs` — o SQLite sobrevive
 a `docker compose down`/`up`. A porta fica exposta só em 127.0.0.1.
 
+## Dashboard de operações
+
+UI em React + Vite dentro do mesmo container, servida na porta 8000 (pública) e isolada por
+login próprio. O freqtrade continua com a API em 8080 **privada** — o proxy
+(`dashboard/proxy.py`) fala com ele por `127.0.0.1` e nunca expõe as credenciais ao browser.
+
+- URL de produção: https://web--freqtrade-bot--mnq6nzmv44pp.code.run
+- Login: senha no grupo de segredos `dashboard-auth` no Northflank (DASH_PASSWORD).
+- O que tem: KPIs (equity, resultado total/hoje, acerto, exposição), curva de resultado
+  diária, posições abertas com PnL e botão de saída, histórico com filtros, e controle
+  (iniciar/pausar/retomar/parar entradas/encerrar + entrada manual por par).
+- Atualiza a cada 5s; `/api/health` responde 503 se o freqtrade estiver fora, e é o health
+  check do serviço.
+
+Rodando local: `cd dashboard && npm run dev` (Vite em 5173, proxy em 8000) ou
+`DASH_PASSWORD=... FREQTRADE_API_PASSWORD=... uvicorn proxy:app --port 8000` depois de
+`npm run build`.
+
 ## Verificado nesta máquina (13/dez/2026)
 
 - freqtrade 2026.11 em Python 3.12, CCXT 4.5.97.
