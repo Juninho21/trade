@@ -146,6 +146,14 @@ async def summary() -> dict[str, Any]:
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail=f"freqtrade indisponivel: {exc}") from exc
 
+    open_trades_norm = [_trade(t) for t in open_trades]
+    open_orders = [
+        {**order, "pair": trade["pair"], "trade_id": trade["id"]}
+        for trade in open_trades_norm
+        for order in trade["orders"]
+        if order["is_open"]
+    ]
+
     closed = [t for t in trades if not t.get("is_open")]
     def _closed_pnl(t):
         return _num(t.get("profit_abs", t.get("close_profit_abs")))
@@ -193,7 +201,8 @@ async def summary() -> dict[str, Any]:
             "best": round(max((_num(t.get("close_profit_abs")) for t in closed), default=0.0), 4),
             "worst": round(min((_num(t.get("close_profit_abs")) for t in closed), default=0.0), 4),
         },
-        "open_trades": [_trade(t) for t in open_trades],
+        "open_trades": open_trades_norm,
+        "open_orders": open_orders,
         "closed_trades": [_trade(t) for t in closed][:60],
         "equity": equity_curve,
     }
@@ -233,6 +242,23 @@ async def _gather():
     )
 
 
+def _order(o: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": o.get("order_id"),
+        "side": o.get("ft_order_side"),
+        "type": o.get("order_type"),
+        "status": o.get("status"),
+        "is_open": bool(o.get("is_open")),
+        "price": _num(o.get("safe_price")),
+        "amount": _num(o.get("amount")),
+        "filled": _num(o.get("filled")),
+        "remaining": _num(o.get("remaining")),
+        "cost": _num(o.get("cost")),
+        "ts": o.get("order_timestamp"),
+        "tag": o.get("ft_order_tag"),
+    }
+
+
 def _trade(t: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": t.get("trade_id"),
@@ -253,6 +279,8 @@ def _trade(t: dict[str, Any]) -> dict[str, Any]:
         "stoploss": _num(t.get("stop_loss_abs")),
         "leverage": _num(t.get("leverage"), 1.0),
         "fee_open": _num(t.get("fee_open")),
+        "has_open_orders": bool(t.get("has_open_orders")),
+        "orders": [_order(o) for o in (t.get("orders") or [])],
     }
 
 

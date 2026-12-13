@@ -309,6 +309,59 @@ function OpenPositions({ trades, onExit, busyId, bot }) {
   );
 }
 
+function OpenOrders({ orders }) {
+  if (!orders.length) {
+    return (
+      <div className="empty small">
+        <CheckCircle2 size={16} />
+        <span>Nenhuma ordem pendente — as ordens enviadas já foram executadas.</span>
+      </div>
+    );
+  }
+  return (
+    <div className="table-scroll short">
+      <table className="table">
+        <thead>
+          <tr>
+            <th>par</th>
+            <th>lado</th>
+            <th>tipo</th>
+            <th className="right">preço</th>
+            <th className="right">quantidade</th>
+            <th className="right">preenchido</th>
+            <th className="right">idade</th>
+            <th>status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {orders.map((o) => (
+            <tr key={o.id}>
+              <td>
+                <strong>{o.pair}</strong>
+                <span className="tag ml">#{o.trade_id}</span>
+              </td>
+              <td>
+                <span className={`side ${o.side === "sell" ? "short" : "long"}`}>{o.side}</span>
+              </td>
+              <td className="muted">{o.type}</td>
+              <td className="right mono">${num(o.price, 4)}</td>
+              <td className="right mono">{num(o.amount, 6)}</td>
+              <td className="right mono">
+                {num(o.filled, 6)}
+                <span className="muted"> / {num(o.amount, 6)}</span>
+              </td>
+              <td className="right muted">{o.ts ? ago(new Date(o.ts).toISOString()) : "—"}</td>
+              <td>
+                <span className="pill pill-warn">{o.status}</span>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function ClosedTrades({ trades }) {
   const [query, setQuery] = useState("");
   const [only, setOnly] = useState("all");
@@ -414,6 +467,7 @@ export default function App() {
   const [candlesError, setCandlesError] = useState(null);
 
   const openTrades = data?.open_trades || [];
+  const openOrders = data?.open_orders || [];
   const allTrades = useMemo(
     () => [...(data?.open_trades || []), ...(data?.closed_trades || [])],
     [data?.open_trades, data?.closed_trades]
@@ -461,8 +515,15 @@ export default function App() {
   async function run(name, payload, label) {
     setBusy(label);
     try {
-      await api.action(name, payload);
-      push("ok", `${label}: enviado`);
+      const res = await api.action(name, payload);
+      const status = String(res?.result?.status || "").toLowerCase();
+      if (status.includes("already running")) {
+        push("ok", "o bot já estava rodando — nada a fazer");
+      } else if (status.includes("already stopped")) {
+        push("ok", "o bot já estava parado");
+      } else {
+        push("ok", `${label}: enviado`);
+      }
       reload();
     } catch (err) {
       push("err", `${label}: ${err.message}`);
@@ -502,6 +563,14 @@ export default function App() {
   const closed = data?.closed_trades || [];
   const state = bot.state_hint || (open.length ? "running" : "—");
   const live = bot.dry_run === false;
+  const botState = String(state || "").toLowerCase();
+  const running = botState === "running";
+  const paused = botState === "paused";
+  const stopped = botState === "stopped" || !botState;
+  const nextClose = bot.candles?.next_close ? new Date(bot.candles.next_close) : null;
+  const minutesToNext = bot.candles?.seconds_to_next
+    ? Math.max(0, Math.round(bot.candles.seconds_to_next / 60))
+    : null;
   const exposure = open.reduce((acc, t) => acc + (t.stake || 0), 0);
 
   return (
@@ -662,23 +731,47 @@ export default function App() {
           <div className="panel-head">
             <div>
               <h2>Controle</h2>
-              <p className="muted small">ações valem para o bot em produção</p>
+              <p className="muted small">
+                {running ? "bot rodando" : paused ? "bot pausado" : "bot parado"}
+                {nextClose && running && (
+                  <> · próxima vela fecha {minutesToNext === 0 ? "agora" : `em ${minutesToNext} min`}</>
+                )}
+              </p>
             </div>
+            <Pill tone={running ? "ok" : "warn"}>{state}</Pill>
           </div>
           <div className="actions">
-            <button className="btn" onClick={() => run("start", {}, "iniciar")} disabled={Boolean(busy)} type="button">
+            <button
+              className="btn"
+              onClick={() => run("start", {}, "iniciar")}
+              disabled={Boolean(busy) || running}
+              title={running ? "o bot já está rodando" : "iniciar o bot"}
+              type="button"
+            >
               <Play size={14} /> iniciar
             </button>
-            <button className="btn" onClick={() => run("pause", {}, "pausar")} disabled={Boolean(busy)} type="button">
+            <button
+              className="btn"
+              onClick={() => run("pause", {}, "pausar")}
+              disabled={Boolean(busy) || !running}
+              title={running ? "pausar novas entradas" : "só é possível pausar rodando"}
+              type="button"
+            >
               <Pause size={14} /> pausar
             </button>
-            <button className="btn" onClick={() => run("resume", {}, "retomar")} disabled={Boolean(busy)} type="button">
+            <button
+              className="btn"
+              onClick={() => run("resume", {}, "retomar")}
+              disabled={Boolean(busy) || !paused}
+              title={paused ? "retomar" : "o bot não está pausado"}
+              type="button"
+            >
               <CheckCircle2 size={14} /> retomar
             </button>
             <button
               className="btn"
               onClick={() => run("stopentry", {}, "parar entradas")}
-              disabled={Boolean(busy)}
+              disabled={Boolean(busy) || !running}
               type="button"
             >
               <ChevronDown size={14} /> parar entradas
@@ -693,7 +786,7 @@ export default function App() {
                   action: () => run("stop", {}, "encerrar"),
                 })
               }
-              disabled={Boolean(busy)}
+              disabled={Boolean(busy) || stopped}
               type="button"
             >
               <Square size={14} /> encerrar
@@ -727,8 +820,12 @@ export default function App() {
               <dd>{pct((bot.stoploss || 0) * 100)}</dd>
             </div>
             <div>
-              <dt>latência</dt>
-              <dd>{data?.latency_ms ?? "—"} ms</dd>
+              <dt>próxima vela</dt>
+              <dd>
+                {nextClose
+                  ? `${nextClose.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}${minutesToNext !== null ? ` (${minutesToNext} min)` : ""}`
+                  : "—"}
+              </dd>
             </div>
           </dl>
         </section>
@@ -739,10 +836,14 @@ export default function App() {
               <h2>Posições abertas</h2>
               <p className="muted small">resultado não realizado, atualizado a cada {REFRESH_MS / 1000}s</p>
             </div>
-            {open.length > 0 && (
-              <button
-                className="btn btn-ghost btn-sm"
-                onClick={() =>
+            <div className="head-right">
+              <span className={`pill ${openOrders.length ? "pill-warn" : "pill-neutral"}`}>
+                {openOrders.length} ordem(ns) aberta(s)
+              </span>
+              {open.length > 0 && (
+                <button
+                  className="btn btn-ghost btn-sm"
+                  onClick={() =>
                   setConfirm({
                     title: "Sair de todas as posições?",
                     body: `Serão enviadas ${open.length} ordem(ns) de saída a mercado.`,
@@ -752,11 +853,17 @@ export default function App() {
                 }
                 type="button"
               >
-                sair de todas
-              </button>
-            )}
+                  sair de todas
+                </button>
+              )}
+            </div>
           </div>
           <OpenPositions trades={open} onExit={exitTrade} busyId={busyId} bot={bot} />
+          <div className="subhead">
+            <span>Ordens abertas</span>
+            <span className="muted small">pendentes na exchange, aguardando execução</span>
+          </div>
+          <OpenOrders orders={openOrders} />
         </section>
 
         <div className="span-2">
