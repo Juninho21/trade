@@ -68,7 +68,8 @@ No ar em 13/dez/2026 no Northflank, região São Paulo: serviço `freqtrade-bot`
 nf-compute-50, porta 8080 privada, health check em `/api/v1/ping`, dry-run com trade aberto.
 Detalhes e o passo a passo para reproduzir: [NORTHFLANK.md](NORTHFLANK.md).
 
-Falta só o volume persistente (o token usado não tem a permissão de volumes).
+Volume persistente `trade` (6 GB) montado em `/freqtrade/user_data/state` e BOUND — o SQLite de trades sobrevive a restart/deploy.
+Operação pelo MCP oficial da Northflank, instalado no Hermes (`hermes mcp list`).
 
 
 ## Níveis de operação

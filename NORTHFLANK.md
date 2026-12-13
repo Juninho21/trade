@@ -15,17 +15,15 @@ Já está no ar, feito via API/MCP com o token do time:
 | Instâncias | 1 |
 | Build | commit `f3b8c30` → SUCCESS (~1 min) |
 | Runtime | `Bot heartbeat ... state='RUNNING'`, trade dry-run aberto em SOL/USDT |
-| Volume persistente | **pendente** — o token não tem a permissão `Project > Volumes > General > Create` |
+| Volume persistente | volume `trade` (6 GB, ReadWriteOnce) montado em `/freqtrade/user_data/state`, status **BOUND**, anexado ao serviço |
 
-Para fechar a persistência, adicione essa permissão (e `... > Read`) ao papel
-`Harness project automation` (ou gere um token de papel com volumes), e então:
+Persistência fechada em 13/dez às 21:56 (OAuth do MCP, que usa as permissões do usuário, em vez
+do token de papel limitado). O bot subiu com o volume e abriu o banco nele:
+`Using DB: "sqlite:///user_data/state/tradesv3.dryrun.sqlite"`, sem erro de permissão — o
+`ftuser` (uid 1000) da imagem escreve no volume sem precisar de `USER root`.
 
-1. criar volume `state` 5 GB, `ReadWriteOnce`, mount `/freqtrade/user_data/state`;
-2. anexar ao serviço `freqtrade-bot`;
-3. redeploy (o bot recria o SQLite no volume; o histórico anterior é descartado uma vez).
-
-Enquanto isso o bot grava o SQLite no disco efêmero do container: restart/deploy zera o
-histórico de trades, mas a operação (dry-run) continua funcionando.
+Para conferir a qualquer momento: `get_volume` (status deve ser BOUND) e o log de startup
+deve trazer a linha `Using DB` com esse caminho.
 
 O repositório está **público** hoje: o Northflank só conseguiu clonar assim, porque o time
 não tem conta Git vinculada. Para voltar a privado, conecte o GitHub em
