@@ -135,10 +135,3 @@ class MomentumRsi(IStrategy):
         dataframe.loc[exit_cond, ["exit_long", "exit_tag"]] = (1, "rsi_ou_cruzamento")
         return dataframe
 
-    # ------------------------------------------------------------- custom info
-    def custom_stake_amount(self, pair, current_time: datetime, current_rate,
-                            proposed_stake, min_stake, max_stake, leverage,
-                            entry_tag, side, **kwargs) -> float:
-        # Limita a 5% da carteira por trade para não concentrar risco no teste.
-        wallet = self.wallets.get_total_stake_amount()
-        return float(min(proposed_stake, max(wallet * 0.05, min_stake or 0)))
