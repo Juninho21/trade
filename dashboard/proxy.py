@@ -739,7 +739,11 @@ async def _positions_text() -> str:
     trades = _as_list(status, "trades")
     try:
         bal = await ft_get("/api/v1/balance")
-        equity = _num((bal.get("total") or {}).get("USDT")) or _num(bal.get("total_stake"))
+        total = bal.get("total")
+        if isinstance(total, dict):
+            equity = _num(total.get("USDT")) or _num(total.get("total"))
+        else:
+            equity = _num(total)
         free = _num(bal.get("free"))
     except Exception:  # noqa: BLE001
         equity = free = 0.0
@@ -768,7 +772,10 @@ async def _positions_text() -> str:
         cur = _num(t.get("current_rate"), entry)
         op = t.get("open_date")
         try:
-            mins = int((datetime.now(timezone.utc) - datetime.fromisoformat(str(op).replace("Z", "+00:00").replace(" ", "T"))).total_seconds() // 60)
+            opened = datetime.fromisoformat(str(op).replace("Z", "+00:00").replace(" ", "T"))
+            if opened.tzinfo is None:
+                opened = opened.replace(tzinfo=timezone.utc)
+            mins = int((datetime.now(timezone.utc) - opened).total_seconds() // 60)
             dur = f"{mins}min" if mins < 60 else f"{mins // 60}h{mins % 60:02d}"
         except Exception:  # noqa: BLE001
             dur = "-"
