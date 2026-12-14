@@ -109,7 +109,7 @@ O freqtrade lê `FREQTRADE__EXCHANGE__KEY` como `exchange.key`; não coloque cha
    `user_data/`).
 2. Logs de runtime devem mostrar, nesta ordem:
    - `Dry run is enabled`
-   - `Using resolved strategy MomentumRsi`
+   - `Using resolved strategy RegimePullback`
    - `Bot heartbeat. PID=..., state='RUNNING'`
 3. Health check deve ficar **healthy** (GET /api/v1/ping = 200).
 4. Estado persistindo: restart o serviço e confirme que o log não recomeça do zero e que

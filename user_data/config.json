@@ -12,6 +12,7 @@
   "cancel_open_orders_on_exit": false,
   "trading_mode": "spot",
   "margin_mode": "",
+  "timeframe": "15m",
   "unfilledtimeout": {
     "entry": 10,
     "exit": 10,
@@ -39,7 +40,18 @@
     "secret": "",
     "ccxt_config": {},
     "ccxt_async_config": {},
-    "pair_whitelist": [],
+    "pair_whitelist": [
+      "BTC/USDT",
+      "ETH/USDT",
+      "SOL/USDT",
+      "BNB/USDT",
+      "XRP/USDT",
+      "ADA/USDT",
+      "DOGE/USDT",
+      "LINK/USDT",
+      "AVAX/USDT",
+      "LTC/USDT"
+    ],
     "pair_blacklist": [
       ".*UP/USDT",
       ".*DOWN/USDT",
@@ -60,20 +72,7 @@
   },
   "pairlists": [
     {
-      "method": "VolumePairList",
-      "number_assets": 25,
-      "sort_key": "quoteVolume",
-      "refresh_period": 1800
-    },
-    {
-      "method": "PriceFilter",
-      "low_price_ratio": 0.01,
-      "min_price": 0.0001,
-      "max_price": 200000
-    },
-    {
-      "method": "SpreadFilter",
-      "max_spread_ratio": 0.01
+      "method": "StaticPairList"
     }
   ],
   "telegram": {

@@ -17,7 +17,7 @@ WEB_PID=$!
 echo "[entrypoint] iniciando freqtrade ..."
 freqtrade trade \
   --config /freqtrade/user_data/config.json \
-  --strategy MomentumRsi &
+  --strategy RegimePullback &
 FT_PID=$!
 
 cleanup() {

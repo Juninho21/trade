@@ -1,18 +1,21 @@
 # Freqtrade + Northflank
 
 Bot de trading para Binance com freqtrade, empacotado para rodar 24/7 em container
-(Northflank Sandbox em São Paulo), com estado persistente e dry-run ligado por padrão.
+(Northflank Sandbox em São Paulo), com estado persistente. Opera somente **spot**,
+somente compra (long-only), timeframe **15 minutos**, com a estratégia `RegimePullback`.
 
-> Aviso: nenhuma estratégia aqui é lucrativa por si. O objetivo deste repositório é a
-> infraestrutura — subir, executar, persistir e monitorar. Dinheiro real só depois de
-> dry-run e testnet, com API key sem permissão de saque e IP whitelist.
+> Aviso: nenhuma estratégia garante lucro. O backtest de 3 anos da `RegimePullback`
+> (10 pares, taxa 0,1% por lado) rendeu +5,94% no total, com drawdown máximo de 3,94%;
+> 2024 +7,08%, 2025 -1,37%, 2026 -1,82%. O filtro de regime do BTC mantém o bot em
+> USDT em bear market. Dinheiro real só depois de dry-run e testnet, com API key sem
+> permissão de saque e IP whitelist.
 
 ## O que tem aqui
 
 ```
 user_data/
-  config.json               config do bot (dry-run, Binance spot, 4 pares)
-  strategies/MomentumRsi.py estratégia base (EMA21/55 + RSI + volume + ATR)
+  config.json               config do bot (spot, 15m, 10 pares USDT fixos)
+  strategies/RegimePullback.py estratégia única (regime BTC 4h + pullback RSI/Bollinger)
 Dockerfile                  imagem de deploy (base: freqtradeorg/freqtrade:stable)
 docker-compose.yml          execução local
 scripts/run-local.sh        atalho que carrega o .env e roda o freqtrade
@@ -30,9 +33,8 @@ Config usa caminhos relativos, então o mesmo arquivo funciona local e no contai
 python3.12 -m venv .venv
 .venv/bin/pip install freqtrade        # ou: uv pip install --python .venv/bin/python freqtrade
 cp .env.example .env                    # preencha os segredos
-./scripts/run-local.sh download-data --days 45 --timeframes 5m \
-    --pairs BTC/USDT ETH/USDT SOL/USDT BNB/USDT
-./scripts/run-local.sh backtesting --timerange 20261101- --timeframe 5m
+./scripts/run-local.sh download-data --days 45 --timeframes 15m --pairs BTC/USDT ETH/USDT SOL/USDT BNB/USDT
+./scripts/run-local.sh backtesting --timerange 20260101- --timeframe 15m --fee 0.001
 ./scripts/run-local.sh trade --dry-run
 ```
 
@@ -67,23 +69,43 @@ Rodando local: `cd dashboard && npm run dev` (Vite em 5173, proxy em 8000) ou
 `DASH_PASSWORD=... FREQTRADE_API_PASSWORD=... uvicorn proxy:app --port 8000` depois de
 `npm run build`.
 
-## Verificado nesta máquina (13/dez/2026)
+## Estratégia e backtest (verificado em 14/dez/2026)
 
-- freqtrade 2026.11 em Python 3.12, CCXT 4.5.97.
-- `download-data`: 45 dias de 5m e 15m de BTC/ETH/SOL/BNB baixados da Binance (sem 451 —
-  IP residencial brasileiro).
-- Backtest 15m, 01/11/2026 → 13/12/2026: **217 trades, -3,66% (US$ -36,64 numa carteira de
-  US$ 1.000), drawdown 3,73%, 49,3% de acerto**. 5m rendeu -6,13% e 1h -6,04% no mesmo
-  período — ou seja, a estratégia **perde** e o custo principal são as taxas. Ela existe para
-  provar a infraestrutura, não para gerar lucro.
-- Dry-run ao vivo: bot subiu, abriu trade simulado (SOL/USDT), heartbeat RUNNING, SQLite em
-  `user_data/state/` com 1 trade, `/api/v1/ping` = 200 e `/api/v1/status` = 401 sem
-  credenciais (autenticação funcionando).
+`RegimePullback` (spot, long-only, 15m):
+
+- **Regime:** só compra quando BTC/USDT em 4h está acima da EMA200, com EMA50 > EMA200
+  e RSI(14) > 50. Fora disso, fica em USDT e as posições abertas recebem sinal de saída.
+- **Entrada:** alt em tendência de alta (EMA50 > EMA200 e preço > EMA200) em correção
+  forte: RSI(14) < 28 e fechamento na/abaixo da banda inferior de Bollinger (20, 2).
+- **Saída:** RSI > 62, banda superior, perda da tendência (EMA50 < EMA200), regime
+  desligado ou stop loss de 3% (também como ordem de stop na Binance).
+- **Pares (lista fixa):** BTC, ETH, SOL, BNB, XRP, ADA, DOGE, LINK, AVAX, LTC em USDT.
+  VolumePairList foi removido: ele listava símbolos restritos para a conta (ex.: ANTB/USDT)
+  e gerava loop de erro em ordens.
+
+Backtest com o `config.json` real (freqtrade 2026.11, 10 pares, fee 0,1% por lado,
+carteira 1.000 USDT, `max_open_trades` 3):
+
+| Período | Trades | Acerto | Resultado | Drawdown máx. |
+|---|---|---|---|---|
+| 2024 | 48 | 66,7% | +7,08% | 3,94% |
+| 2025 | 31 | 58,1% | -1,37% | 3,38% |
+| 2026 (até 14/dez) | 27 | 48,1% | -1,82% | 3,44% |
+| **3 anos** | **113** | **60,2%** | **+5,94%** | **3,94%** |
+
+Estratégias alternativas testadas no mesmo período (momentum EMA/RSI, MACD, breakout
+Donchian, reversão à média pura e variações de regime) perderam entre -7% e -99% nos 3
+anos; os detalhes dos testes estão no histórico do git. O resultado de +5,94% é modesto
+e não é garantia de lucro futuro.
+
+Dry-run local verificado: bot sobe com `RegimePullback`, 10 pares spot 15m + BTC 4h,
+heartbeat RUNNING, sem erros. `show-config` valida o config com `trading_mode: spot`.
 
 ## Deploy
 
-No ar em 13/dez/2026 no Northflank, região São Paulo: serviço `freqtrade-bot`, plano
-nf-compute-50, porta 8080 privada, health check em `/api/v1/ping`, dry-run com trade aberto.
+No ar no Northflank, região São Paulo: serviço `freqtrade-bot`, plano
+nf-compute-50, porta 8080 privada, health check em `/api/health` (dashboard) e `/api/v1/ping`,
+operação em modo real, Binance spot, 15m, estratégia `RegimePullback`.
 Detalhes e o passo a passo para reproduzir: [NORTHFLANK.md](NORTHFLANK.md).
 
 Volume persistente `trade` (6 GB) montado em `/freqtrade/user_data/state` e BOUND — o SQLite de trades sobrevive a restart/deploy.
