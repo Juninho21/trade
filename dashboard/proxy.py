@@ -639,6 +639,14 @@ async def notify_test() -> dict[str, Any]:
     return {"results": await notify(f"Teste do trade ops - {stamp}")}
 
 
+def _tid(t: dict[str, Any]) -> int:
+    """freqtrade devolve trade_id; aceitamos id por compatibilidade."""
+    try:
+        return int(t.get("trade_id") or t.get("id") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _notify_load() -> dict[str, Any]:
     try:
         return json.loads(NOTIFY_STATE.read_text())
@@ -684,8 +692,8 @@ async def _notify_loop() -> None:
         try:
             data = await ft_get("/api/v1/trades", {"limit": 200})
             for t in _as_list(data, "trades"):
-                if not t.get("is_open"):
-                    seen.add(int(t["id"]))
+                if not t.get("is_open") and _tid(t):
+                    seen.add(_tid(t))
             state = {"seen": sorted(seen), "bootstrapped": True, "last_sent": None, "last_error": None}
             _notify_save(state)
         except Exception:  # noqa: BLE001
@@ -698,8 +706,8 @@ async def _notify_loop() -> None:
         try:
             data = await ft_get("/api/v1/trades", {"limit": 200})
             trades = _as_list(data, "trades")
-            fresh = [t for t in trades if t.get("is_open") and int(t["id"]) not in seen]
-            closed = [t for t in trades if not t.get("is_open") and int(t["id"]) not in seen]
+            fresh = [t for t in trades if t.get("is_open") and _tid(t) and _tid(t) not in seen]
+            closed = [t for t in trades if not t.get("is_open") and _tid(t) and _tid(t) not in seen]
             if not fresh and not closed:
                 continue
             equity = 0.0
@@ -712,11 +720,11 @@ async def _notify_loop() -> None:
             results = []
             for t in closed:
                 results += await notify(_closed_message(t, equity, when))
-                seen.add(int(t["id"]))
+                seen.add(_tid(t))
             if NOTIFY_OPEN:
                 for t in fresh:
                     results += await notify(_open_message(t, equity, when))
-                    seen.add(int(t["id"]))
+                    seen.add(_tid(t))
             state = {
                 "seen": sorted(seen)[-500:],
                 "bootstrapped": True,
