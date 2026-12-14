@@ -1138,3 +1138,25 @@ body {
 @media (max-width: 640px) {
   .chips { flex-wrap: wrap; overflow-x: visible; }
 }
+
+/* ------------------------------------------------- regime BTC (status) */
+.regime-note {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0 16px 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.02);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.regime-note strong { font-size: 11.5px; letter-spacing: 0.2px; }
+.regime-note.on { border-color: rgba(34, 197, 94, 0.35); background: rgba(34, 197, 94, 0.08); color: #b8f0c9; }
+.regime-note.off { border-color: rgba(245, 158, 11, 0.35); background: rgba(245, 158, 11, 0.08); color: #f8cf8a; }
+@media (max-width: 640px) {
+  .regime-note { margin: 0 12px 10px; padding: 9px 10px; font-size: 10.5px; }
+  .regime-note strong { font-size: 11px; }
+}

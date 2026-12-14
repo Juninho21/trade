@@ -436,8 +436,12 @@ function ResetPassword() {
 }
 
 /* --------------------------------------------------------------------- ui */
-function Pill({ tone = "neutral", children }) {
-  return <span className={`pill pill-${tone}`}>{children}</span>;
+function Pill({ tone = "neutral", title, children }) {
+  return (
+    <span className={`pill pill-${tone}`} title={title}>
+      {children}
+    </span>
+  );
 }
 
 function Kpi({ icon: Icon, label, value, hint, tone }) {
@@ -1247,6 +1251,7 @@ function DashboardApp() {
   const [switching, setSwitching] = useState(null);
   const [switchingTf, setSwitchingTf] = useState(null);
   const [strategies, setStrategies] = useState({ active: null, timeframe: null, timeframes: [], managed: false, profiles: [] });
+  const [regime, setRegime] = useState(null);
   const { items, push, dismiss } = useToasts();
   const { data, error, reload } = useSummary(authed);
 
@@ -1291,6 +1296,29 @@ function DashboardApp() {
       clearInterval(id);
     };
   }, [authed]);
+
+  useEffect(() => {
+    if (!authed || !strategies.active) {
+      if (!authed) setRegime(null);
+      return undefined;
+    }
+    let alive = true;
+    const tf = strategies.regime_timeframe || "1h";
+    const load = async () => {
+      try {
+        const res = await api.regime(tf);
+        if (alive) setRegime(res);
+      } catch {
+        /* mantém o último estado conhecido */
+      }
+    };
+    load();
+    const id = setInterval(load, 60000);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, [authed, strategies.active, strategies.regime_timeframe]);
 
   async function changeStrategy(profile) {
     setSwitching(profile.id);
@@ -1465,6 +1493,16 @@ function DashboardApp() {
           <Pill tone={state === "running" ? "ok" : "warn"}>{state}</Pill>
           <Pill tone="neutral">{bot.timeframe || "—"}</Pill>
           <Pill tone="neutral">{usd(bot.stake_amount ?? 0, 0)}/trade</Pill>
+          {regime && (
+            <Pill
+              tone={regime.risk_on ? "ok" : "warn"}
+              title={`Filtro de regime do BTC (${regime.timeframe}): ${
+                regime.risk_on ? "ligado" : "desligado"
+              } — BTC ${usd(regime.close, 2)} · EMA200 ${usd(regime.ema200, 2)} · RSI ${regime.rsi}`}
+            >
+              BTC {regime.timeframe}: {regime.risk_on ? "regime de alta" : "regime de baixa"}
+            </Pill>
+          )}
           {currentUser && (
             <Pill tone="neutral">
               {currentUser.email}
@@ -1612,6 +1650,24 @@ function DashboardApp() {
             </div>
             {switchingTf && <span className="pill pill-warn">reiniciando em {switchingTf}…</span>}
           </div>
+          {regime && (
+            <div className={`regime-note ${regime.risk_on ? "on" : "off"}`}>
+              <strong>
+                {regime.risk_on
+                  ? "Filtro de regime do BTC ligado"
+                  : "Filtro de regime do BTC desligado"}
+              </strong>
+              <span>
+                BTC {regime.timeframe} · {usd(regime.close, 2)} · EMA200 {usd(regime.ema200, 2)} ·
+                RSI {regime.rsi}
+              </span>
+              <span>
+                {regime.risk_on
+                  ? "O bot pode abrir entradas quando o sinal da estratégia aparecer."
+                  : "Sem regime de alta do BTC, a estratégia fica em USDT e não abre ordens — é o filtro de proteção contra bear market."}
+              </span>
+            </div>
+          )}
           {profiles.length === 0 ? (
             <div className="empty small">
               <Activity size={16} />

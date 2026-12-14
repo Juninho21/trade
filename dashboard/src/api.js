@@ -83,6 +83,7 @@ export const api = {
     }),
   summary: () => request("/api/summary"),
   strategies: () => request("/api/strategies"),
+  regime: (tf = "1h") => request(`/api/regime?tf=${encodeURIComponent(tf)}`),
   switchStrategy: (strategy) =>
     request("/api/strategy/switch", {
       method: "POST",

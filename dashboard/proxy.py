@@ -98,6 +98,7 @@ STRATEGY_FILE = pathlib.Path(
 STRATEGY_PROFILES = [
     {
         "id": "Scalper",
+        "regime_timeframe": "1h",
         "label": "Scalper",
         "timeframe": "5m",
         "horizon": "Segundos a poucos minutos",
@@ -109,6 +110,7 @@ STRATEGY_PROFILES = [
     },
     {
         "id": "DayTrader",
+        "regime_timeframe": "4h",
         "label": "Day Trader",
         "timeframe": "15m",
         "horizon": "Minutos a horas (mesmo dia)",
@@ -120,6 +122,7 @@ STRATEGY_PROFILES = [
     },
     {
         "id": "SwingTrader",
+        "regime_timeframe": "1d",
         "label": "Swing Trader",
         "timeframe": "4h",
         "horizon": "Dias a algumas semanas",
@@ -131,6 +134,7 @@ STRATEGY_PROFILES = [
     },
     {
         "id": "PositionTrader",
+        "regime_timeframe": "1d",
         "label": "Position Trader",
         "timeframe": "1d",
         "horizon": "Semanas a vários meses",
@@ -142,6 +146,7 @@ STRATEGY_PROFILES = [
     },
     {
         "id": "NewsTrader",
+        "regime_timeframe": "4h",
         "label": "News Trader",
         "timeframe": "15m",
         "horizon": "Minutos (pós-notícia)",
@@ -153,6 +158,7 @@ STRATEGY_PROFILES = [
     },
     {
         "id": "TrendFollower",
+        "regime_timeframe": "4h",
         "label": "Tendências de Mercado",
         "timeframe": "1h",
         "horizon": "Horas a dias",
@@ -1491,6 +1497,94 @@ def _as_list(payload: Any, key: str) -> list[dict[str, Any]]:
     return []
 
 
+def _stake_display(cfg: dict[str, Any], balance: dict[str, Any]) -> float:
+    raw = cfg.get("stake_amount")
+    if not (isinstance(raw, str) and raw.strip().lower() == "unlimited"):
+        return _num(raw)
+    cur = cfg.get("stake_currency") or "USDT"
+    entry = next(
+        (c for c in balance.get("currencies", []) if c.get("currency") == cur), {}
+    )
+    owned = _num(entry.get("est_stake_bot"))
+    free = owned if owned > 0 else _num(entry.get("free"))
+    max_open = max(1, int(_num(cfg.get("max_open_trades"), 1) or 1))
+    return round(free / max_open, 2)
+
+
+_REGIME_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+REGIME_TIMEFRAMES = {"15m", "30m", "1h", "2h", "4h", "6h", "12h", "1d"}
+
+
+async def _btc_regime(tf: str) -> dict[str, Any]:
+    now = time.time()
+    cached = _REGIME_CACHE.get(tf)
+    if cached and now - cached[0] < 45:
+        return cached[1]
+    async with httpx.AsyncClient(timeout=12) as c:
+        r = await c.get(
+            "https://api.binance.com/api/v3/klines",
+            params={"symbol": "BTCUSDT", "interval": tf, "limit": 600},
+        )
+        r.raise_for_status()
+        rows = r.json()
+    if len(rows) < 210:
+        raise HTTPException(status_code=502, detail="poucos candles do BTC na Binance")
+    closed = rows[:-1]  # ignora a vela em formacao
+    closes = [float(k[4]) for k in closed]
+    close = closes[-1]
+
+    def ema(vals: list[float], span: int) -> list[float]:
+        k = 2.0 / (span + 1.0)
+        cur = vals[0]
+        out = [cur]
+        for v in vals[1:]:
+            cur = v * k + cur * (1.0 - k)
+            out.append(cur)
+        return out
+
+    def rsi(vals: list[float], period: int = 14) -> list[float]:
+        alpha = 1.0 / period
+        gains = 0.0
+        losses = 0.0
+        out: list[float] = []
+        prev = vals[0]
+        for i, v in enumerate(vals[1:], start=1):
+            d = v - prev
+            prev = v
+            g = max(d, 0.0)
+            l = max(-d, 0.0)
+            if i == 1:
+                gains, losses = g, l
+            else:
+                gains = g * alpha + gains * (1.0 - alpha)
+                losses = l * alpha + losses * (1.0 - alpha)
+            if losses == 0 and gains > 0:
+                out.append(100.0)
+            elif losses == 0 and gains == 0:
+                out.append(50.0)
+            else:
+                out.append(100.0 - (100.0 / (1.0 + gains / losses)))
+        return out
+
+    e50 = ema(closes, 50)[-1]
+    e200 = ema(closes, 200)[-1]
+    r = rsi(closes)[-1]
+    risk_on = close > e200 and e50 > e200 and r > 50
+    payload = {
+        "symbol": "BTC/USDT",
+        "timeframe": tf,
+        "risk_on": bool(risk_on),
+        "close": round(close, 2),
+        "ema50": round(e50, 2),
+        "ema200": round(e200, 2),
+        "rsi": round(r, 1),
+        "candle_time": datetime.fromtimestamp(int(closed[-1][0]) / 1000, tz=timezone.utc).isoformat(),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    _REGIME_CACHE[tf] = (now, payload)
+    return payload
+
+
 async def _summary_payload() -> dict[str, Any]:
     started = time.perf_counter()
     cfg, balance, profit, open_trades, trades, daily, pairs = await _gather()
@@ -1528,7 +1622,7 @@ async def _summary_payload() -> dict[str, Any]:
             "timeframe": cfg.get("timeframe"),
             "exchange": cfg.get("exchange"),
             "stake_currency": cfg.get("stake_currency"),
-            "stake_amount": _num(cfg.get("stake_amount")),
+            "stake_amount": _stake_display(cfg, balance),
             "max_open_trades": _num(cfg.get("max_open_trades")),
             "stoploss": _num(cfg.get("stoploss")),
             "trailing_stop": cfg.get("trailing_stop"),
@@ -1607,6 +1701,17 @@ async def stream(request: Request, user: dict[str, Any] = Depends(require_sessio
     )
 
 
+@app.get("/api/regime")
+async def regime(tf: str = "1h", user: dict[str, Any] = Depends(require_session)) -> dict[str, Any]:
+    interval = (tf or "1h").strip()
+    if interval not in REGIME_TIMEFRAMES:
+        raise HTTPException(status_code=400, detail="intervalo invalido para regime")
+    try:
+        return {"ok": True, **await _btc_regime(interval)}
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"binance indisponivel: {exc}") from exc
+
+
 @app.get("/api/strategies")
 async def strategies(user: dict[str, Any] = Depends(require_session)) -> dict[str, Any]:
     fresh = _user_by_id(user["id"]) or user
@@ -1618,10 +1723,12 @@ async def strategies(user: dict[str, Any] = Depends(require_session)) -> dict[st
         active_tf = cfg.get("timeframe") or active_tf
     except Exception:  # noqa: BLE001
         pass
+    profile = STRATEGY_MAP.get(active, {})
     return {
         "active": active,
         "timeframe": active_tf,
         "timeframes": ALLOWED_TIMEFRAMES,
+        "regime_timeframe": profile.get("regime_timeframe", "1h"),
         "managed": MANAGE_FREQTRADE,
         "profiles": STRATEGY_PROFILES,
     }
