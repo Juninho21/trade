@@ -21,7 +21,7 @@ set +a
 
 case "${1:-}" in
   trade|backtesting|hyperopt|webserver|plot-dataframe|plot-profit|lookahead-analysis|recursive-analysis)
-    exec .venv/bin/freqtrade "$@" --config user_data/config.json --strategy RegimePullback
+    exec .venv/bin/freqtrade "$@" --config user_data/config.json --strategy DayTrader
     ;;
   *)
     exec .venv/bin/freqtrade "$@" --config user_data/config.json

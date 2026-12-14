@@ -28,7 +28,7 @@ from typing import Any
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -40,6 +40,282 @@ DASH_SECRET = (os.environ.get("DASH_SECRET") or f"dash::{DASH_PASS}").encode()
 COOKIE = "dash_session"
 SESSION_TTL = 12 * 3600
 WEB_DIR = pathlib.Path(os.environ.get("DASH_WEB_DIR", pathlib.Path(__file__).parent / "web"))
+
+# O proxy pode gerenciar o processo do freqtrade (container de produção).
+# Localmente (uvicorn direto) MANAGE_FREQTRADE fica 0 e o bot roda à parte.
+MANAGE_FREQTRADE = os.environ.get("MANAGE_FREQTRADE", "0") == "1"
+FREQTRADE_BIN = os.environ.get("FREQTRADE_BIN", "freqtrade")
+FREQTRADE_CONFIG = os.environ.get("FREQTRADE_CONFIG", "/freqtrade/user_data/config.json")
+STRATEGY_FILE = pathlib.Path(
+    os.environ.get("STRATEGY_FILE", "/freqtrade/user_data/state/active_strategy.txt")
+)
+
+# Perfis de trader disponíveis no painel. Todos são spot, somente compra.
+STRATEGY_PROFILES = [
+    {
+        "id": "Scalper",
+        "label": "Scalper",
+        "timeframe": "5m",
+        "horizon": "Segundos a poucos minutos",
+        "description": "Muitos trades pequenos em correções rápidas dentro de tendência de alta.",
+        "characteristics": "Alta frequência, alvo curto, stop apertado, sem alavancagem e sem short.",
+        "best_for": "Quem acompanha o mercado de perto e aceita taxa pesando no resultado.",
+        "risk": "alto",
+        "backtest": {"period": "2025–2026", "trades": 97, "winrate": 0, "return_pct": -3.97, "drawdown_pct": 4.24},
+    },
+    {
+        "id": "DayTrader",
+        "label": "Day Trader",
+        "timeframe": "15m",
+        "horizon": "Minutos a horas (mesmo dia)",
+        "description": "Compra correções fortes de alts em tendência de alta, com filtro de regime do BTC em 4h.",
+        "characteristics": "Operações intradiárias (duração média ~7h), só compra, fica em USDT em bear market.",
+        "best_for": "Quem quer operar algumas vezes por semana sem carregar posição por dias.",
+        "risk": "moderado",
+        "backtest": {"period": "2024–2026", "trades": 113, "winrate": 60.2, "return_pct": 5.94, "drawdown_pct": 3.94},
+    },
+    {
+        "id": "SwingTrader",
+        "label": "Swing Trader",
+        "timeframe": "4h",
+        "horizon": "Dias a algumas semanas",
+        "description": "Compra correções de alts em tendência de alta confirmada no 4h, com o BTC em regime de alta no diário.",
+        "characteristics": "Menos trades, segura dias/semanas, stop mais largo e saída por regime/tendência.",
+        "best_for": "Quem tem outro trabalho e confere o mercado no início ou fim do dia.",
+        "risk": "moderado",
+        "backtest": {"period": "2024–2026", "trades": 31, "winrate": 41.9, "return_pct": 5.22, "drawdown_pct": 13.96},
+    },
+    {
+        "id": "PositionTrader",
+        "label": "Position Trader",
+        "timeframe": "1d",
+        "horizon": "Semanas a vários meses",
+        "description": "Segue tendências macro diárias: compra correções de ativos acima da EMA200 com BTC em regime de alta.",
+        "characteristics": "Poucos trades, foco em grandes ciclos, sai quando o preço perde a EMA50 ou o regime desliga.",
+        "best_for": "Quem prefere menos ordens, menor custo operacional e visão de médio/longo prazo.",
+        "risk": "moderado",
+        "backtest": {"period": "2021–2026", "trades": 29, "winrate": 27.6, "return_pct": 31.59, "drawdown_pct": 16.52},
+    },
+    {
+        "id": "NewsTrader",
+        "label": "News Trader",
+        "timeframe": "15m",
+        "horizon": "Minutos (pós-notícia)",
+        "description": "Detecta o choque típico de notícia (volume anormal + candle forte) e opera a reação por poucos candles.",
+        "characteristics": "Sem feed de notícias externo: usa volume/volatilidade; só compra choques positivos; stop curto.",
+        "best_for": "Quem quer capturar volatilidade de eventos com posição pequena e disciplina de saída.",
+        "risk": "alto",
+        "backtest": {"period": "2024–2026", "trades": 19, "winrate": 31.6, "return_pct": -2.66, "drawdown_pct": 3.10},
+    },
+    {
+        "id": "TrendFollower",
+        "label": "Tendências de Mercado",
+        "timeframe": "1h",
+        "horizon": "Horas a dias",
+        "description": "Segue rompimentos de tendência com EMA alinhada e força no BTC em 4h.",
+        "characteristics": "Compra força/rompimento, deixa o lucro correr com trailing stop e sai quando a tendência vira.",
+        "best_for": "Quem quer seguir tendência sem tentar adivinhar topo/fundo.",
+        "risk": "moderado",
+        "backtest": {"period": "2024–2026", "trades": 628, "winrate": 31.8, "return_pct": 42.85, "drawdown_pct": 27.50},
+    },
+]
+STRATEGY_MAP = {p["id"]: p for p in STRATEGY_PROFILES}
+DEFAULT_STRATEGY = os.environ.get("DEFAULT_STRATEGY", "DayTrader")
+
+
+def _read_active_strategy() -> str:
+    try:
+        name = STRATEGY_FILE.read_text().strip()
+        if name in STRATEGY_MAP:
+            return name
+    except Exception:  # noqa: BLE001
+        pass
+    return DEFAULT_STRATEGY if DEFAULT_STRATEGY in STRATEGY_MAP else "DayTrader"
+
+
+def _write_active_strategy(name: str) -> None:
+    try:
+        STRATEGY_FILE.parent.mkdir(parents=True, exist_ok=True)
+        STRATEGY_FILE.write_text(name.strip() + "\n")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[bot] falha ao gravar estrategia ativa: {exc}", flush=True)
+
+
+TIMEFRAME_FILE = pathlib.Path(
+    os.environ.get("TIMEFRAME_FILE", "/freqtrade/user_data/state/active_timeframe.txt")
+)
+ALLOWED_TIMEFRAMES = ["1m", "5m", "15m", "30m", "1h", "4h", "1d"]
+
+
+def _read_active_timeframe(strategy: str | None = None) -> str:
+    try:
+        tf = TIMEFRAME_FILE.read_text().strip()
+        if tf in ALLOWED_TIMEFRAMES:
+            return tf
+    except Exception:  # noqa: BLE001
+        pass
+    if strategy and strategy in STRATEGY_MAP:
+        tf = STRATEGY_MAP[strategy].get("timeframe")
+        if tf in ALLOWED_TIMEFRAMES:
+            return tf
+    return "15m"
+
+
+def _write_active_timeframe(tf: str) -> None:
+    try:
+        TIMEFRAME_FILE.parent.mkdir(parents=True, exist_ok=True)
+        TIMEFRAME_FILE.write_text(tf.strip() + "\n")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[bot] falha ao gravar timeframe ativo: {exc}", flush=True)
+
+
+class BotManager:
+    """Inicia, acompanha e reinicia o freqtrade trocando a estratégia."""
+
+    def __init__(self) -> None:
+        self.proc: asyncio.subprocess.Process | None = None
+        self.current: str = _read_active_strategy()
+        self.timeframe: str = _read_active_timeframe(self.current)
+        self.managed: bool = MANAGE_FREQTRADE
+        self.stopping: bool = False
+        self.switch_lock = asyncio.Lock()
+        self._log_task: asyncio.Task | None = None
+
+    async def _pipe_logs(self, proc: asyncio.subprocess.Process) -> None:
+        try:
+            assert proc.stdout is not None
+            while True:
+                raw = await proc.stdout.readline()
+                if not raw:
+                    break
+                print("[freqtrade] " + raw.decode(errors="replace").rstrip(), flush=True)
+        except Exception:  # noqa: BLE001
+            pass
+
+    async def _supervise(self) -> None:
+        while not self.stopping:
+            strategy = _read_active_strategy()
+            timeframe = _read_active_timeframe(strategy)
+            self.current = strategy
+            self.timeframe = timeframe
+            cmd = [
+                FREQTRADE_BIN,
+                "trade",
+                "--config",
+                FREQTRADE_CONFIG,
+                "--strategy",
+                strategy,
+            ]
+            print(
+                f"[bot] iniciando freqtrade com estrategia={strategy} timeframe={timeframe}",
+                flush=True,
+            )
+            env = os.environ.copy()
+            env["FREQTRADE__TIMEFRAME"] = timeframe
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    *cmd,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.STDOUT,
+                    env=env,
+                )
+            except Exception as exc:  # noqa: BLE001
+                print(f"[bot] erro ao iniciar freqtrade: {exc}", flush=True)
+                await asyncio.sleep(10)
+                continue
+            self.proc = proc
+            self._log_task = asyncio.create_task(self._pipe_logs(proc))
+            code = await proc.wait()
+            self.proc = None
+            if self.stopping:
+                break
+            print(f"[bot] freqtrade saiu (code={code}); reiniciando em 5s", flush=True)
+            await asyncio.sleep(5)
+
+    async def start(self) -> None:
+        if self.managed:
+            asyncio.create_task(self._supervise())
+
+    async def stop_proc(self, timeout: float = 25.0) -> None:
+        proc = self.proc
+        if proc and proc.returncode is None:
+            try:
+                proc.terminate()
+            except ProcessLookupError:
+                return
+            try:
+                await asyncio.wait_for(proc.wait(), timeout=timeout)
+            except asyncio.TimeoutError:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    return
+                await proc.wait()
+
+    async def switch(self, target: str, timeframe: str | None = None) -> dict[str, Any]:
+        target = (target or "").strip()
+        if target not in STRATEGY_MAP:
+            raise HTTPException(status_code=400, detail="estrategia desconhecida")
+        target_tf = (timeframe or "").strip() or STRATEGY_MAP[target]["timeframe"]
+        if target_tf not in ALLOWED_TIMEFRAMES:
+            raise HTTPException(status_code=400, detail="intervalo (timeframe) desconhecido")
+        cur_strategy = _read_active_strategy()
+        cur_tf = _read_active_timeframe(cur_strategy)
+        if (
+            target == cur_strategy
+            and target_tf == cur_tf
+            and self.current == target
+            and self.timeframe == target_tf
+        ):
+            return {
+                "ok": True,
+                "strategy": target,
+                "timeframe": target_tf,
+                "changed": False,
+                "message": "essa ja e a configuracao ativa",
+            }
+        if not self.managed:
+            _write_active_strategy(target)
+            _write_active_timeframe(target_tf)
+            self.current = target
+            self.timeframe = target_tf
+            return {
+                "ok": True,
+                "strategy": target,
+                "timeframe": target_tf,
+                "changed": True,
+                "restart": False,
+                "message": "arquivo atualizado; reinicie o freqtrade manualmente (modo local)",
+            }
+        async with self.switch_lock:
+            _write_active_strategy(target)
+            _write_active_timeframe(target_tf)
+            await self.stop_proc(timeout=25)
+            deadline = time.time() + 90
+            while time.time() < deadline:
+                await asyncio.sleep(1.5)
+                try:
+                    cfg = await ft_get("/api/v1/show_config")
+                except Exception:  # noqa: BLE001
+                    continue
+                if cfg.get("strategy") == target and cfg.get("timeframe") == target_tf:
+                    self.current = target
+                    self.timeframe = target_tf
+                    return {
+                        "ok": True,
+                        "strategy": target,
+                        "timeframe": cfg.get("timeframe"),
+                        "changed": True,
+                        "restart": True,
+                        "message": f"bot reiniciado com {STRATEGY_MAP[target]['label']} em {target_tf}",
+                    }
+            raise HTTPException(
+                status_code=504,
+                detail="o bot nao confirmou a troca a tempo; confira os logs do container",
+            )
+
+
+bot_manager = BotManager()
 
 app = FastAPI(title="trade ops dashboard", docs_url=None, redoc_url=None)
 
@@ -138,15 +414,9 @@ def _as_list(payload: Any, key: str) -> list[dict[str, Any]]:
     return []
 
 
-@app.get("/api/summary", dependencies=[Depends(require_session)])
-async def summary() -> dict[str, Any]:
+async def _summary_payload() -> dict[str, Any]:
     started = time.perf_counter()
-    try:
-        cfg, balance, profit, open_trades, trades, daily, pairs = await _gather()
-    except httpx.HTTPStatusError as exc:
-        raise HTTPException(status_code=502, detail=f"freqtrade {exc.response.status_code}") from exc
-    except httpx.HTTPError as exc:
-        raise HTTPException(status_code=502, detail=f"freqtrade indisponivel: {exc}") from exc
+    cfg, balance, profit, open_trades, trades, daily, pairs = await _gather()
 
     open_norm = [_trade(t) for t in open_trades]
     open_trades_norm = open_norm
@@ -177,6 +447,7 @@ async def summary() -> dict[str, Any]:
             "dry_run": cfg.get("dry_run"),
             "demo_trading": cfg.get("demo_trading"),
             "strategy": cfg.get("strategy"),
+            "strategy_label": STRATEGY_MAP.get(cfg.get("strategy") or "", {}).get("label", cfg.get("strategy")),
             "timeframe": cfg.get("timeframe"),
             "exchange": cfg.get("exchange"),
             "stake_currency": cfg.get("stake_currency"),
@@ -214,6 +485,112 @@ async def summary() -> dict[str, Any]:
         "closed_trades": [_trade(t) for t in closed][:60],
         "equity": equity_curve,
     }
+
+
+@app.get("/api/summary", dependencies=[Depends(require_session)])
+async def summary() -> dict[str, Any]:
+    try:
+        return await _summary_payload()
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=502, detail=f"freqtrade {exc.response.status_code}") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"freqtrade indisponivel: {exc}") from exc
+
+
+@app.get("/api/stream", dependencies=[Depends(require_session)])
+async def stream(request: Request) -> StreamingResponse:
+    """Atualização em tempo real do resumo via Server-Sent Events (SSE)."""
+    async def gen():
+        last_payload: str | None = None
+        while True:
+            if await request.is_disconnected():
+                break
+            try:
+                payload = await _summary_payload()
+                body = json.dumps(payload, default=str)
+                if body != last_payload:
+                    last_payload = body
+                    yield "event: summary\ndata: " + body + "\n\n"
+                else:
+                    yield ": keepalive\n\n"
+            except Exception as exc:  # noqa: BLE001
+                detail = str(exc)[:220]
+                yield "event: bot_error\ndata: " + json.dumps({"detail": detail}) + "\n\n"
+            await asyncio.sleep(1.0)
+
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@app.get("/api/strategies", dependencies=[Depends(require_session)])
+async def strategies() -> dict[str, Any]:
+    active = _read_active_strategy()
+    active_tf = _read_active_timeframe(active)
+    try:
+        cfg = await ft_get("/api/v1/show_config")
+        active = cfg.get("strategy") or active
+        active_tf = cfg.get("timeframe") or active_tf
+    except Exception:  # noqa: BLE001
+        pass
+    return {
+        "active": active,
+        "timeframe": active_tf,
+        "timeframes": ALLOWED_TIMEFRAMES,
+        "managed": MANAGE_FREQTRADE,
+        "profiles": STRATEGY_PROFILES,
+    }
+
+
+class SwitchBody(BaseModel):
+    strategy: str
+    timeframe: str | None = None
+
+
+class TimeframeBody(BaseModel):
+    timeframe: str
+
+
+@app.post("/api/strategy/switch", dependencies=[Depends(require_session)])
+async def switch_strategy(body: SwitchBody) -> dict[str, Any]:
+    target = body.strategy.strip()
+    if target not in STRATEGY_MAP:
+        raise HTTPException(status_code=400, detail="estrategia desconhecida")
+    target_tf = (body.timeframe or STRATEGY_MAP[target]["timeframe"]).strip()
+    result = await bot_manager.switch(target, target_tf)
+    if result.get("changed"):
+        st = STRATEGY_MAP.get(target, {})
+        asyncio.create_task(
+            notify(
+                f"[trade ops] Estrategia alterada para {st.get('label', target)} "
+                f"({result.get('timeframe', target_tf)}) - bot reiniciado (spot, somente compra)."
+            )
+        )
+    return result
+
+
+@app.post("/api/timeframe/switch", dependencies=[Depends(require_session)])
+async def switch_timeframe(body: TimeframeBody) -> dict[str, Any]:
+    tf = (body.timeframe or "").strip()
+    if tf not in ALLOWED_TIMEFRAMES:
+        raise HTTPException(status_code=400, detail="intervalo (timeframe) desconhecido")
+    target = _read_active_strategy()
+    result = await bot_manager.switch(target, tf)
+    if result.get("changed"):
+        st = STRATEGY_MAP.get(target, {})
+        asyncio.create_task(
+            notify(
+                f"[trade ops] Intervalo alterado para {tf} "
+                f"(estrategia {st.get('label', target)}) - bot reiniciado (spot, somente compra)."
+            )
+        )
+    return result
 
 
 async def _gather():
@@ -355,7 +732,7 @@ async def action(name: str, request: Request) -> dict[str, Any]:
 
 CANDLE_COLUMNS = [
     "date", "open", "high", "low", "close", "volume",
-    "ema_fast", "ema_slow", "rsi", "enter_long", "exit_long",
+    "ema50", "ema200", "rsi", "enter_long", "exit_long",
 ]
 
 
@@ -394,8 +771,8 @@ async def candles(pair: str, limit: int = 160) -> dict[str, Any]:
                 "l": _num(pick("low")),
                 "c": _num(pick("close")),
                 "v": _num(pick("volume")),
-                "ema_fast": num_or_none(pick("ema_fast")),
-                "ema_slow": num_or_none(pick("ema_slow")),
+                "ema_fast": num_or_none(pick("ema50")),
+                "ema_slow": num_or_none(pick("ema200")),
                 "rsi": num_or_none(pick("rsi")),
                 "enter": _num(pick("enter_long")) == 1,
                 "exit": _num(pick("exit_long")) == 1,
@@ -912,11 +1289,6 @@ async def _notify_loop() -> None:
 
     while True:
         await asyncio.sleep(NOTIFY_INTERVAL)
-        if TG_TOKEN:
-            try:
-                await _tg_poll_commands()
-            except Exception as exc:  # noqa: BLE001
-                print(f"[bot] poll falhou: {exc}", flush=True)
         if not _channels():
             continue
         try:
@@ -949,7 +1321,9 @@ async def _notify_loop() -> None:
                 for t in fresh:
                     results += await notify(_open_message(t, equity, when))
                     seen.add(_tid(t))
+            prev_state = _notify_load()
             state = {
+                **prev_state,
                 "seen": sorted(seen)[-500:],
                 "bootstrapped": True,
                 "last_sent": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -962,9 +1336,29 @@ async def _notify_loop() -> None:
             _notify_save(st)
 
 
+async def _tg_command_loop() -> None:
+    """Poll rápido dos comandos do Telegram (/status, /posicoes, /lucro)."""
+    await asyncio.sleep(1)
+    while True:
+        if TG_TOKEN:
+            try:
+                await _tg_poll_commands()
+            except Exception as exc:  # noqa: BLE001
+                print(f"[tg] poll falhou: {exc}", flush=True)
+        await asyncio.sleep(1)
+
+
 @app.on_event("startup")
 async def _start_notifier() -> None:
+    await bot_manager.start()
     asyncio.create_task(_notify_loop())
+    asyncio.create_task(_tg_command_loop())
+
+
+@app.on_event("shutdown")
+async def _shutdown_bot() -> None:
+    bot_manager.stopping = True
+    await bot_manager.stop_proc()
 
 
 # ------------------------------------------------------------------ estático

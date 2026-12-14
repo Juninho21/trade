@@ -25,8 +25,21 @@ export const api = {
     request("/api/login", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ password }) }),
   logout: () => request("/api/logout", { method: "POST" }),
   summary: () => request("/api/summary"),
+  strategies: () => request("/api/strategies"),
+  switchStrategy: (strategy) =>
+    request("/api/strategy/switch", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ strategy }),
+    }),
   candles: (pair, limit = 180) =>
     request(`/api/candles?pair=${encodeURIComponent(pair)}&limit=${limit}`),
+  switchTimeframe: (timeframe) =>
+    request("/api/timeframe/switch", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ timeframe }),
+    }),
   action: (name, payload = {}) =>
     request(`/api/action/${name}`, {
       method: "POST",

@@ -2,20 +2,24 @@
 
 Bot de trading para Binance com freqtrade, empacotado para rodar 24/7 em container
 (Northflank Sandbox em São Paulo), com estado persistente. Opera somente **spot**,
-somente compra (long-only), timeframe **15 minutos**, com a estratégia `RegimePullback`.
+somente compra (long-only), sem alavancagem. Pelo painel é possível escolher o perfil
+de estratégia (Scalper, Day Trader, Swing Trader, Position Trader, News Trader,
+Tendências de Mercado) e o intervalo das operações (1m, 5m, 15m, 30m, 1h, 4h, 1d).
 
-> Aviso: nenhuma estratégia garante lucro. O backtest de 3 anos da `RegimePullback`
-> (10 pares, taxa 0,1% por lado) rendeu +5,94% no total, com drawdown máximo de 3,94%;
-> 2024 +7,08%, 2025 -1,37%, 2026 -1,82%. O filtro de regime do BTC mantém o bot em
-> USDT em bear market. Dinheiro real só depois de dry-run e testnet, com API key sem
-> permissão de saque e IP whitelist.
+> Aviso: nenhuma estratégia garante lucro. O DayTrader (padrão, 15m) rendeu +5,94% em
+> 3 anos (10 pares, taxa 0,1% por lado, drawdown 3,94%); o Tendências de Mercado rendeu
+> +42,85% no mesmo período com drawdown de 27,5%. Scalper e News Trader tiveram resultado
+> negativo no período testado. O filtro de regime do BTC mantém o bot em USDT em bear
+> market. Dinheiro real só depois de dry-run e testnet, com API key sem permissão de
+> saque e IP whitelist.
 
 ## O que tem aqui
 
 ```
 user_data/
-  config.json               config do bot (spot, 15m, 10 pares USDT fixos)
-  strategies/RegimePullback.py estratégia única (regime BTC 4h + pullback RSI/Bollinger)
+  config.json               config do bot (spot, 10 pares USDT fixos, sem timeframe fixo)
+  strategies/               Scalper.py, DayTrader.py, SwingTrader.py, PositionTrader.py,
+                            NewsTrader.py, TrendFollower.py (todas spot, long-only)
 Dockerfile                  imagem de deploy (base: freqtradeorg/freqtrade:stable)
 docker-compose.yml          execução local
 scripts/run-local.sh        atalho que carrega o .env e roda o freqtrade
@@ -59,53 +63,73 @@ login próprio. O freqtrade continua com a API em 8080 **privada** — o proxy
 
 - URL de produção: https://web--freqtrade-bot--mnq6nzmv44pp.code.run
 - Login: senha no grupo de segredos `dashboard-auth` no Northflank (DASH_PASSWORD).
-- O que tem: KPIs (equity, resultado total/hoje, acerto, exposição), curva de resultado
-  diária, posições abertas com PnL e botão de saída, histórico com filtros, e controle
-  (iniciar/pausar/retomar/parar entradas/encerrar + entrada manual por par).
-- Atualiza a cada 5s; `/api/health` responde 503 se o freqtrade estiver fora, e é o health
-  check do serviço.
+- O que tem: KPIs, curva de resultado, posições/ordens abertas, histórico, controle
+  (iniciar/pausar/retomar/parar entradas/encerrar + entrada manual), **seletor de
+  estratégia** e **seletor de intervalo** (1m/5m/15m/30m/1h/4h/1d).
+- Atualização em tempo real via Server-Sent Events (`/api/stream`), sem polling nem
+  indicador de "atualizado há Xs". O gráfico de candles atualiza a cada 5s.
+- Trocar estratégia ou intervalo grava o estado em `user_data/state/active_strategy.txt`
+  e `active_timeframe.txt`, o proxy encerra o freqtrade e sobe de novo com a nova
+  configuração (o supervisor do proxy mantém o processo vivo).
+- Bot do Telegram: comandos `/status`, `/posicoes`, `/lucro` são consultados a cada 1s
+  (antes ficavam no ciclo de 20s do notificador).
+- `/api/health` responde 200 sempre que o dashboard está vivo e informa no corpo se o
+  freqtrade responde; é o health check do serviço.
 
 Rodando local: `cd dashboard && npm run dev` (Vite em 5173, proxy em 8000) ou
 `DASH_PASSWORD=... FREQTRADE_API_PASSWORD=... uvicorn proxy:app --port 8000` depois de
-`npm run build`.
+`npm run build`. O gerenciamento automático do freqtrade liga com `MANAGE_FREQTRADE=1`
+(usado pelo entrypoint do container).
 
-## Estratégia e backtest (verificado em 14/dez/2026)
+## Estratégias e backtests (verificado em 14/dez/2026)
 
-`RegimePullback` (spot, long-only, 15m):
+Todas são spot, long-only, sem alavancagem e sem short; o filtro de regime do BTC
+mantém o bot em USDT quando o mercado está em baixa. Backtests com o `config.json` real
+(freqtrade 2026.11, 10 pares USDT, taxa 0,1% por lado, carteira 1.000 USDT,
+`max_open_trades` 3):
 
-- **Regime:** só compra quando BTC/USDT em 4h está acima da EMA200, com EMA50 > EMA200
-  e RSI(14) > 50. Fora disso, fica em USDT e as posições abertas recebem sinal de saída.
-- **Entrada:** alt em tendência de alta (EMA50 > EMA200 e preço > EMA200) em correção
-  forte: RSI(14) < 28 e fechamento na/abaixo da banda inferior de Bollinger (20, 2).
-- **Saída:** RSI > 62, banda superior, perda da tendência (EMA50 < EMA200), regime
-  desligado ou stop loss de 3% (também como ordem de stop na Binance).
+| Perfil | Intervalo padrão | Período | Trades | Acerto | Resultado | Drawdown máx. |
+|---|---|---|---|---|---|---|
+| Scalper | 5m | 2025–2026 | 97 | — | -3,97% | 4,24% |
+| Day Trader | 15m | 2024–2026 | 113 | 60,2% | +5,94% | 3,94% |
+| Swing Trader | 4h | 2024–2026 | 31 | 41,9% | +5,22% | 13,96% |
+| Position Trader | 1d | 2021–2026 | 29 | 27,6% | +31,59% | 16,52% |
+| News Trader | 15m | 2024–2026 | 19 | 31,6% | -2,66% | 3,10% |
+| Tendências de Mercado | 1h | 2024–2026 | 628 | 31,8% | +42,85% | 27,50% |
+
+- **Day Trader (padrão):** regime BTC 4h (acima da EMA200, EMA50 > EMA200, RSI > 50),
+  compra pullback forte (RSI < 28 + banda inferior de Bollinger) de alts em tendência,
+  sai por RSI > 62 / banda superior / perda de tendência / regime desligado / stop 3%.
+  Por ano: 2024 +7,08%, 2025 -1,37%, 2026 -1,82%.
+- **Scalper:** 5m, RSI(7) < 20 + banda inferior em tendência, alvo curto e stop 1,2%.
+  Taxa pesa muito (0,2% por trade); backtest negativo.
+- **Swing Trader:** 4h, RSI < 30 + banda inferior, regime BTC diário; stop 5%.
+- **Position Trader:** 1d, pullback (< 45 RSI) em ativos acima da EMA200 com BTC em
+  regime de alta; sai quando perde a EMA50; stop 12%.
+- **News Trader:** 15m, detecta choque de volume (> 8x) + candle > 3,5% + fechamento
+  perto da máxima (sem feed externo de notícias); alvo curto, stop 2%. Backtest negativo.
+- **Tendências de Mercado:** 1h, rompimento da máxima de 20 candles com EMA50 > EMA200
+  e BTC em regime forte; sai por perda da EMA50 / mínima de 10 candles; stop 6%.
 - **Pares (lista fixa):** BTC, ETH, SOL, BNB, XRP, ADA, DOGE, LINK, AVAX, LTC em USDT.
-  VolumePairList foi removido: ele listava símbolos restritos para a conta (ex.: ANTB/USDT)
+  VolumePairList foi removido: listava símbolos restritos para a conta (ex.: ANTB/USDT)
   e gerava loop de erro em ordens.
+- **Intervalo:** o seletor do painel permite trocar o timeframe (1m, 5m, 15m, 30m, 1h,
+  4h, 1d) sem deploy. Os backtests acima são do intervalo padrão de cada perfil; mudar o
+  intervalo muda o comportamento e deve ser testado antes (ex.:
+  `./scripts/run-local.sh backtesting --strategy DayTrader --timeframe 5m --timerange 20240101- --fee 0.001`).
 
-Backtest com o `config.json` real (freqtrade 2026.11, 10 pares, fee 0,1% por lado,
-carteira 1.000 USDT, `max_open_trades` 3):
-
-| Período | Trades | Acerto | Resultado | Drawdown máx. |
-|---|---|---|---|---|
-| 2024 | 48 | 66,7% | +7,08% | 3,94% |
-| 2025 | 31 | 58,1% | -1,37% | 3,38% |
-| 2026 (até 14/dez) | 27 | 48,1% | -1,82% | 3,44% |
-| **3 anos** | **113** | **60,2%** | **+5,94%** | **3,94%** |
-
-Estratégias alternativas testadas no mesmo período (momentum EMA/RSI, MACD, breakout
-Donchian, reversão à média pura e variações de regime) perderam entre -7% e -99% nos 3
-anos; os detalhes dos testes estão no histórico do git. O resultado de +5,94% é modesto
-e não é garantia de lucro futuro.
-
-Dry-run local verificado: bot sobe com `RegimePullback`, 10 pares spot 15m + BTC 4h,
-heartbeat RUNNING, sem erros. `show-config` valida o config com `trading_mode: spot`.
+Estratégias alternativas testadas (momentum EMA/RSI, MACD, breakout Donchian,
+reversão à média pura e variações de regime) perderam entre -7% e -99% nos 3 anos; os
+detalhes estão no histórico do git. Dry-run local verificado: proxy gerencia o freqtrade,
+troca de estratégia e de intervalo sem deploy, SSE em tempo real, candles com EMA50/200
+e `show-config` válido (`trading_mode: spot`).
 
 ## Deploy
 
 No ar no Northflank, região São Paulo: serviço `freqtrade-bot`, plano
 nf-compute-50, porta 8080 privada, health check em `/api/health` (dashboard) e `/api/v1/ping`,
-operação em modo real, Binance spot, 15m, estratégia `RegimePullback`.
+operação em modo real, Binance spot, somente compra, estratégia e intervalo selecionáveis
+pelo painel (padrão: Day Trader em 15m).
 Detalhes e o passo a passo para reproduzir: [NORTHFLANK.md](NORTHFLANK.md).
 
 Volume persistente `trade` (6 GB) montado em `/freqtrade/user_data/state` e BOUND — o SQLite de trades sobrevive a restart/deploy.

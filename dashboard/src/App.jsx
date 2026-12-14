@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity,
   ArrowDownRight,
@@ -29,37 +29,74 @@ function useSummary(enabled) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [updatedAt, setUpdatedAt] = useState(null);
-  const timer = useRef(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const reload = useCallback(async () => {
     try {
       const next = await api.summary();
       setData(next);
-      setUpdatedAt(Date.now());
       setError(null);
+      setLoading(false);
     } catch (err) {
       setError(
         err.code === 401
           ? { code: 401, message: "sessão expirada" }
           : { code: err.status || 0, message: err.message }
       );
-    } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     if (!enabled) return undefined;
-    load();
-    timer.current = setInterval(() => {
-      if (document.visibilityState === "visible") load();
-    }, REFRESH_MS);
-    return () => clearInterval(timer.current);
-  }, [enabled, load]);
+    let source = null;
+    let closed = false;
 
-  return { data, error, loading, updatedAt, reload: load };
+    const connect = () => {
+      if (closed) return;
+      source = new EventSource("/api/stream");
+      source.addEventListener("summary", (event) => {
+        try {
+          const next = JSON.parse(event.data);
+          setData(next);
+          setError(null);
+          setLoading(false);
+        } catch {
+          /* evento inválido */
+        }
+      });
+      source.addEventListener("bot_error", (event) => {
+        try {
+          const detail = JSON.parse(event.data);
+          setError({ code: 502, message: detail.detail || "bot indisponível" });
+          setLoading(false);
+        } catch {
+          /* evento inválido */
+        }
+      });
+      source.onerror = async () => {
+        // EventSource reconecta sozinho; só confirma se a sessão expirou
+        try {
+          const res = await fetch("/api/summary", { credentials: "same-origin" });
+          if (res.status === 401) {
+            setError({ code: 401, message: "sessão expirada" });
+            source?.close();
+          } else if (!res.ok) {
+            setError((cur) => cur || { code: res.status, message: "reconectando…" });
+          }
+        } catch {
+          setError((cur) => cur || { code: 0, message: "reconectando…" });
+        }
+      };
+    };
+
+    connect();
+    return () => {
+      closed = true;
+      source?.close();
+    };
+  }, [enabled]);
+
+  return { data, error, loading, reload };
 }
 
 function useToasts() {
@@ -532,12 +569,70 @@ export default function App() {
   const [busy, setBusy] = useState(null);
   const [busyId, setBusyId] = useState(null);
   const [pair, setPair] = useState("");
+  const [switching, setSwitching] = useState(null);
+  const [switchingTf, setSwitchingTf] = useState(null);
+  const [strategies, setStrategies] = useState({ active: null, timeframe: null, timeframes: [], managed: false, profiles: [] });
   const { items, push, dismiss } = useToasts();
-  const { data, error, loading, updatedAt, reload } = useSummary(authed);
+  const { data, error, reload } = useSummary(authed);
 
   useEffect(() => {
     if (error?.code === 401) setAuthed(false);
   }, [error]);
+
+  useEffect(() => {
+    if (!authed) return undefined;
+    let alive = true;
+    const loadStrategies = async () => {
+      try {
+        const res = await api.strategies();
+        if (alive) setStrategies(res);
+      } catch {
+        /* tenta de novo no próximo ciclo */
+      }
+    };
+    loadStrategies();
+    const id = setInterval(loadStrategies, 15000);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, [authed]);
+
+  async function changeStrategy(profile) {
+    setSwitching(profile.id);
+    try {
+      const res = await api.switchStrategy(profile.id);
+      if (res.changed) {
+        setStrategies((cur) => ({ ...cur, active: profile.id, timeframe: res.timeframe || profile.timeframe }));
+        push("ok", `estratégia ${profile.label} (${res.timeframe || profile.timeframe}) ativa — bot reiniciado`);
+        setTimeout(reload, 2000);
+      } else {
+        push("ok", "essa já é a estratégia e o intervalo ativos");
+      }
+    } catch (err) {
+      push("err", `trocar estratégia: ${err.message}`);
+    } finally {
+      setSwitching(null);
+    }
+  }
+
+  async function changeTimeframe(tf) {
+    setSwitchingTf(tf);
+    try {
+      const res = await api.switchTimeframe(tf);
+      if (res.changed) {
+        setStrategies((cur) => ({ ...cur, timeframe: tf }));
+        push("ok", `intervalo ${tf} ativo — bot reiniciado`);
+        setTimeout(reload, 2000);
+      } else {
+        push("ok", `o intervalo ${tf} já está ativo`);
+      }
+    } catch (err) {
+      push("err", `trocar intervalo: ${err.message}`);
+    } finally {
+      setSwitchingTf(null);
+    }
+  }
 
   // ---- gráfico de candles: pares com posição aberta vêm primeiro
   const [chartPair, setChartPair] = useState(null);
@@ -583,7 +678,7 @@ export default function App() {
       }
     };
     load();
-    const id = setInterval(load, 20000);
+    const id = setInterval(load, 5000);
     return () => {
       alive = false;
       clearInterval(id);
@@ -639,6 +734,11 @@ export default function App() {
   const balance = data?.balance || {};
   const open = data?.open_trades || [];
   const closed = data?.closed_trades || [];
+  const activeStrategy = bot.strategy || strategies.active || null;
+  const activeTimeframe = bot.timeframe || strategies.timeframe || null;
+  const timeframes = strategies.timeframes || ["1m", "5m", "15m", "30m", "1h", "4h", "1d"];
+  const profiles = strategies.profiles || [];
+  const activeProfile = profiles.find((p) => p.id === activeStrategy);
   const state = bot.state_hint || (open.length ? "running" : "—");
   const live = bot.dry_run === false;
   const botState = String(state || "").toLowerCase();
@@ -661,7 +761,7 @@ export default function App() {
           <div>
             <strong>trade ops</strong>
             <span>
-              {bot.exchange || "binance"} · {bot.strategy || "—"}
+              {bot.exchange || "binance"} · {bot.strategy_label || bot.strategy || "—"}
             </span>
           </div>
         </div>
@@ -674,12 +774,6 @@ export default function App() {
         </div>
 
         <div className="top-actions">
-          <span className="sync">
-            {error ? <Pill tone="danger">sem dados</Pill> : <>atualizado {updatedAt ? ago(new Date(updatedAt).toISOString()) : "—"} atrás</>}
-          </span>
-          <button className="icon-btn" onClick={reload} title="atualizar agora" aria-label="atualizar" type="button">
-            <RefreshCw size={15} className={loading ? "spin" : ""} />
-          </button>
           <button
             className="icon-btn"
             onClick={async () => {
@@ -748,12 +842,128 @@ export default function App() {
           />
         </section>
 
+        <section className="panel strategies-panel">
+          <div className="panel-head">
+            <div>
+              <h2>Estratégias</h2>
+              <p className="muted small">
+                escolha o perfil do trader — o bot reinicia com a estratégia escolhida (spot, somente compra, sem alavancagem)
+              </p>
+            </div>
+            <div className="head-right">
+              {activeProfile && (
+                <span className="pill pill-info">
+                  ativo: {activeProfile.label} · {activeTimeframe || activeProfile.timeframe}
+                </span>
+              )}
+              {switching && <span className="pill pill-warn">trocando estratégia…</span>}
+            </div>
+          </div>
+          <div className="timeframe-bar">
+            <span className="timeframe-label">Intervalo das operações</span>
+            <div className="seg timeframe-seg" role="group" aria-label="intervalo das operações">
+              {timeframes.map((tf) => (
+                <button
+                  key={tf}
+                  type="button"
+                  className={activeTimeframe === tf ? "seg-on" : ""}
+                  disabled={Boolean(busy) || Boolean(switching) || Boolean(switchingTf)}
+                  onClick={() =>
+                    tf !== activeTimeframe &&
+                    setConfirm({
+                      title: `Trocar intervalo para ${tf}?`,
+                      body: `O bot será reiniciado com a estratégia ${
+                        activeProfile?.label || activeStrategy || "atual"
+                      } operando em ${tf}, somente spot e somente compra. O comportamento muda conforme o intervalo; os backtests dos cartões são do intervalo padrão de cada perfil.`,
+                      label: "trocar intervalo",
+                      action: () => changeTimeframe(tf),
+                    })
+                  }
+                >
+                  {tf}
+                </button>
+              ))}
+            </div>
+            {switchingTf && <span className="pill pill-warn">reiniciando em {switchingTf}…</span>}
+          </div>
+          {profiles.length === 0 ? (
+            <div className="empty small">
+              <Activity size={16} />
+              <span>carregando estratégias…</span>
+            </div>
+          ) : (
+            <div className="strategy-grid">
+              {profiles.map((p) => {
+                const isActive = activeStrategy === p.id;
+                const bt = p.backtest || {};
+                const hasBt = (bt.trades || 0) > 0;
+                const positive = (bt.return_pct || 0) >= 0;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={`strategy-card ${isActive ? "on" : ""}`}
+                    disabled={Boolean(busy) || Boolean(switching) || Boolean(switchingTf)}
+                    onClick={() =>
+                      !isActive &&
+                      setConfirm({
+                        title: `Trocar para ${p.label}?`,
+                        body: `O bot será reiniciado com a estratégia ${p.label} (${p.timeframe}, spot, somente compra). Posições abertas continuam abertas e passam a ser gerenciadas pelas regras da nova estratégia.`,
+                        label: "trocar estratégia",
+                        action: () => changeStrategy(p),
+                      })
+                    }
+                  >
+                    <div className="strategy-top">
+                      <strong>{p.label}</strong>
+                      <span className="tag">{p.timeframe}</span>
+                      {isActive && <span className="pill pill-info">ativo</span>}
+                    </div>
+                    <span className="strategy-horizon">{p.horizon}</span>
+                    <p className="strategy-desc">{p.description}</p>
+                    <dl className="strategy-facts">
+                      <div>
+                        <dt>característica</dt>
+                        <dd>{p.characteristics}</dd>
+                      </div>
+                      <div>
+                        <dt>melhor para</dt>
+                        <dd>{p.best_for}</dd>
+                      </div>
+                    </dl>
+                    <div className="strategy-foot">
+                      {hasBt ? (
+                        <span className={`pill ${positive ? "pill-ok" : "pill-danger"}`}>
+                          backtest {bt.period}: {positive ? "+" : ""}
+                          {Number(bt.return_pct).toFixed(2)}% · DD {Number(bt.drawdown_pct).toFixed(1)}% ·{" "}
+                          {bt.trades} trades
+                        </span>
+                      ) : (
+                        <span className="pill pill-warn">backtest em atualização</span>
+                      )}
+                      <span className={`strategy-risk risk-${p.risk || "moderado"}`}>
+                        risco {p.risk || "moderado"}
+                      </span>
+                    </div>
+                    {switching === p.id && <span className="strategy-switching">reiniciando o bot…</span>}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <p className="muted small strategies-note">
+            Nenhuma estratégia garante lucro. Backtests com taxa de 0,1% por lado em dados
+            históricos; resultados passados não garantem retorno futuro. Todas operam somente spot
+            e somente compra.
+          </p>
+        </section>
+
         <section className="panel candles-panel">
           <div className="panel-head">
             <div>
               <h2>Gráfico de candles</h2>
               <p className="muted small">
-                {chartPair || "—"} · {bot.timeframe || "—"} · EMA21 / EMA55 · sinais da estratégia
+                {chartPair || "—"} · {bot.timeframe || "—"} · EMA50 / EMA200 · sinais da estratégia
               </p>
             </div>
             <div className="pair-tabs">
@@ -783,8 +993,8 @@ export default function App() {
             />
           )}
           <div className="candles-legend">
-            <span><i className="sw fast" /> EMA21</span>
-            <span><i className="sw slow" /> EMA55</span>
+            <span><i className="sw fast" /> EMA50</span>
+            <span><i className="sw slow" /> EMA200</span>
             <span><i className="sw up" /> candle de alta</span>
             <span><i className="sw down" /> candle de baixa</span>
             {openByPair[chartPair] && (
@@ -957,8 +1167,7 @@ export default function App() {
 
       <footer className="foot">
         <span>
-          freqtrade {bot.version || ""} · {live ? "conta real" : "dry-run"} · atualiza a cada{" "}
-          {REFRESH_MS / 1000}s
+          freqtrade {bot.version || ""} · {live ? "conta real" : "dry-run"} · tempo real
         </span>
         <span>{data?.ts ? `dados de ${dateTime(data.ts)}` : ""}</span>
       </footer>

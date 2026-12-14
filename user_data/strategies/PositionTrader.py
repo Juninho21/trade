@@ -1,26 +1,17 @@
-"""RegimePullback — única estratégia do bot: spot, long-only, 15m.
+"""PositionTrader — perfil de posição: spot, long-only, diário (1d).
 
-Pesquisada e backtestada em 3 anos de dados da Binance (2024-01 a 2026-12)
-em 10 pares USDT, com taxa de 0,1% por lado (a mesma da conta real).
+Foca em tendências macro: só compra quando o BTC em diário está acima da EMA200
+(com EMA50 > EMA200) e o ativo está em tendência de alta (EMA50 > EMA200 e
+fechamento > EMA200) em correção (RSI(14) < 45 e fechamento perto/abaixo da
+banda inferior de Bollinger). Segura por semanas/meses; sai quando o preço
+perde a EMA50, o RSI passa de 70, a EMA50 cruza abaixo da EMA200 ou o regime
+do BTC desliga. Sem alavancagem e sem short.
 
-Lógica:
-  - Só compra (can_short = False). Em queda, fica em USDT.
-  - Regime: o BTC em 4h precisa estar acima da EMA200, com EMA50 > EMA200 e
-    RSI(14) > 50. Sem esse regime, nenhuma entrada é aberta e as posições
-    abertas recebem sinal de saída.
-  - Entrada: alt em tendência de alta (EMA50 > EMA200 e preço > EMA200) em
-    correção forte (RSI(14) < 28 e fechamento na/abaixo da banda inferior de
-    Bollinger de 20, 2 desvios), com volume mínimo.
-  - Saída: RSI > 62, banda superior, EMA50 cruza abaixo da EMA200, regime do
-    BTC desligou, ou stop loss de 3% (também como ordem de stop na Binance).
+Backtest validado (10 pares USDT, 2021-01 a 2026-12, taxa 0,1% por lado):
+  29 trades, +31,59% no período, drawdown máximo 16,52%.
 
-Resultado do backtest (10 pares, 3 anos, juros compostos, fee 0,1%):
-  113 trades, acerto ~65%, +5,9% no período, drawdown máximo 3,9%.
-  Por ano: 2024 +7,1%, 2025 -1,4%, 2026 -1,8%.
-
-NENHUMA estratégia garante lucro. Este resultado é modesto e vem de anos
-diferentes; o filtro de regime existe para preservar capital em bear market.
-Valide em dry-run antes de aumentar o tamanho das posições.
+NENHUMA estratégia garante lucro. Poucos trades por natureza (macro): o
+resultado depende do ciclo de mercado.
 """
 
 import pandas as pd
@@ -29,15 +20,14 @@ from pandas import DataFrame
 from freqtrade.strategy import IStrategy
 
 
-class RegimePullback(IStrategy):
+class PositionTrader(IStrategy):
     INTERFACE_VERSION = 3
 
-    timeframe = "15m"
+    timeframe = "1d"
     can_short = False
 
-    # Sem alvo fixo de ROI: sai por sinal, regime ou stop/trailing.
-    minimal_roi = {"0": 0.10}
-    stoploss = -0.03
+    minimal_roi = {"0": 0.80}
+    stoploss = -0.12
     trailing_stop = False
     use_custom_stoploss = False
 
@@ -46,9 +36,6 @@ class RegimePullback(IStrategy):
     exit_profit_only = False
     ignore_roi_if_entry_signal = False
     startup_candle_count = 220
-
-    def informative_pairs(self):
-        return [("BTC/USDT", "4h")]
 
     @staticmethod
     def _rsi(series: pd.Series, period: int = 14) -> pd.Series:
@@ -69,21 +56,16 @@ class RegimePullback(IStrategy):
         mid = c.rolling(20).mean()
         std = c.rolling(20).std(ddof=0)
         dataframe["bb_lower"] = mid - 2.0 * std
-        dataframe["bb_upper"] = mid + 2.0 * std
-        dataframe["vol_sma"] = dataframe["volume"].rolling(20).mean()
 
-        btc = self.dp.get_pair_dataframe("BTC/USDT", "4h")
+        btc = self.dp.get_pair_dataframe("BTC/USDT", "1d")
         if btc is not None and not btc.empty:
             btc = btc[["date", "close"]].copy()
             btc["btc_ema50"] = btc["close"].ewm(span=50, adjust=False).mean()
             btc["btc_ema200"] = btc["close"].ewm(span=200, adjust=False).mean()
-            btc["btc_rsi"] = self._rsi(btc["close"], 14)
             btc["btc_risk_on"] = (
                 (btc["close"] > btc["btc_ema200"])
                 & (btc["btc_ema50"] > btc["btc_ema200"])
-                & (btc["btc_rsi"] > 50)
             ).astype(int)
-            # usa só o candle de 4h já fechado (sem lookahead)
             btc["btc_risk_on"] = btc["btc_risk_on"].shift(1).fillna(0)
             dataframe = pd.merge_asof(
                 dataframe.sort_values("date"),
@@ -100,19 +82,18 @@ class RegimePullback(IStrategy):
             (dataframe["btc_risk_on"] == 1)
             & (dataframe["ema50"] > dataframe["ema200"])
             & (dataframe["close"] > dataframe["ema200"])
-            & (dataframe["rsi"] < 28)
-            & (dataframe["close"] <= dataframe["bb_lower"] * 1.005)
-            & (dataframe["volume"] > dataframe["vol_sma"] * 0.5)
+            & (dataframe["rsi"] < 45)
+            & (dataframe["close"] <= dataframe["bb_lower"] * 1.02)
         )
-        dataframe.loc[cond, ["enter_long", "enter_tag"]] = (1, "regime_pullback")
+        dataframe.loc[cond, ["enter_long", "enter_tag"]] = (1, "position_pullback")
         return dataframe
 
     def populate_exit_trend(self, dataframe: DataFrame, metadata: dict) -> DataFrame:
         cond = (
             (dataframe["btc_risk_on"] == 0)
-            | (dataframe["rsi"] > 62)
-            | (dataframe["close"] >= dataframe["bb_upper"])
+            | (dataframe["rsi"] > 70)
+            | (dataframe["close"] < dataframe["ema50"])
             | (dataframe["ema50"] < dataframe["ema200"])
         )
-        dataframe.loc[cond, ["exit_long", "exit_tag"]] = (1, "saida_regime")
+        dataframe.loc[cond, ["exit_long", "exit_tag"]] = (1, "position_saida")
         return dataframe

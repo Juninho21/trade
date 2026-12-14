@@ -12,7 +12,6 @@
   "cancel_open_orders_on_exit": false,
   "trading_mode": "spot",
   "margin_mode": "",
-  "timeframe": "15m",
   "unfilledtimeout": {
     "entry": 10,
     "exit": 10,
