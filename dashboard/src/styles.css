@@ -864,3 +864,28 @@ body {
 @media (max-width: 640px) {
   .strategy-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+.password-modal { width: min(420px, 100%); }
+.password-form { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }
+.password-form label {
+  font-size: 11px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  margin-top: 6px;
+}
+.password-form input {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #0b1119;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+.password-form input:focus {
+  border-color: rgba(56, 189, 248, 0.5);
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.12);
+}

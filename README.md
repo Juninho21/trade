@@ -76,6 +76,10 @@ login próprio. O freqtrade continua com a API em 8080 **privada** — o proxy
   notificador). O `/senha` só funciona no chat do dono (`TELEGRAM_CHAT`/chat descoberto),
   grava hash PBKDF2 em `user_data/state/dash_password.json` e invalida sessões antigas do
   painel. Para voltar à senha da variável `DASH_PASSWORD`, remova esse arquivo.
+- Alterar senha do painel: botão "alterar senha" no topo (senha atual + nova senha,
+  mínimo 6 caracteres) ou comando `/senha <nova_senha>` no Telegram (apenas chat do dono).
+  A senha fica com hash PBKDF2 em `user_data/state/dash_password.json` e as demais sessões
+  antigas são invalidadas; para voltar à senha da variável `DASH_PASSWORD`, remova esse arquivo.
 - `/api/health` responde 200 sempre que o dashboard está vivo e informa no corpo se o
   freqtrade responde; é o health check do serviço.
 

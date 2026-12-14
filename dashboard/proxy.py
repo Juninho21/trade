@@ -401,11 +401,40 @@ class LoginBody(BaseModel):
     password: str
 
 
+class PasswordBody(BaseModel):
+    current_password: str
+    new_password: str
+
+
 @app.post("/api/login")
 def login(body: LoginBody) -> JSONResponse:
     if not _check_password(body.password):
         raise HTTPException(status_code=401, detail="senha invalida")
     resp = JSONResponse({"ok": True})
+    resp.set_cookie(
+        COOKIE, _make_token(), httponly=True, samesite="lax", max_age=SESSION_TTL, path="/"
+    )
+    return resp
+
+
+@app.post("/api/password/change", dependencies=[Depends(require_session)])
+def change_password(body: PasswordBody) -> JSONResponse:
+    if not _check_password(body.current_password):
+        raise HTTPException(status_code=400, detail="senha atual incorreta")
+    new_password = (body.new_password or "").strip()
+    if len(new_password) < 6:
+        raise HTTPException(status_code=400, detail="a nova senha precisa ter pelo menos 6 caracteres")
+    if len(new_password) > 128:
+        raise HTTPException(status_code=400, detail="a nova senha e muito longa")
+    if hmac.compare_digest(new_password, body.current_password):
+        raise HTTPException(status_code=400, detail="a nova senha deve ser diferente da atual")
+    try:
+        _set_password(new_password)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail="nao consegui salvar a nova senha") from exc
+    print("[dash] senha do dashboard alterada pelo painel", flush=True)
+    resp = JSONResponse({"ok": True, "message": "senha alterada com sucesso"})
+    # renova o cookie desta sessão; as demais sessões antigas ficam inválidas
     resp.set_cookie(
         COOKIE, _make_token(), httponly=True, samesite="lax", max_age=SESSION_TTL, path="/"
     )

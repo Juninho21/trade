@@ -24,6 +24,12 @@ export const api = {
   login: (password) =>
     request("/api/login", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ password }) }),
   logout: () => request("/api/logout", { method: "POST" }),
+  changePassword: (current_password, new_password) =>
+    request("/api/password/change", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ current_password, new_password }),
+    }),
   summary: () => request("/api/summary"),
   strategies: () => request("/api/strategies"),
   switchStrategy: (strategy) =>

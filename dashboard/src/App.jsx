@@ -336,6 +336,104 @@ function ProfitCard({ profit, equity, points }) {
   );
 }
 
+function PasswordModal({ open, onClose, onChanged }) {
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [confirmPw, setConfirmPw] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setCurrent("");
+      setNext("");
+      setConfirmPw("");
+      setError("");
+      setBusy(false);
+    }
+  }, [open]);
+
+  if (!open) return null;
+
+  async function submit(event) {
+    event.preventDefault();
+    setError("");
+    if (next.length < 6) {
+      setError("a nova senha precisa ter pelo menos 6 caracteres");
+      return;
+    }
+    if (next !== confirmPw) {
+      setError("a confirmação não confere com a nova senha");
+      return;
+    }
+    setBusy(true);
+    try {
+      await api.changePassword(current, next);
+      onChanged();
+      onClose();
+    } catch (err) {
+      setError(err.message || "não consegui alterar a senha");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="modal-backdrop" onClick={onClose} role="presentation">
+      <form
+        className="modal password-modal"
+        onClick={(e) => e.stopPropagation()}
+        onSubmit={submit}
+        role="dialog"
+        aria-modal="true"
+      >
+        <h3>Alterar senha do painel</h3>
+        <p>Informe a senha atual e escolha uma nova senha (mínimo 6 caracteres).</p>
+        <div className="password-form">
+          <label htmlFor="pw-current">Senha atual</label>
+          <input
+            id="pw-current"
+            type="password"
+            autoComplete="current-password"
+            value={current}
+            onChange={(e) => setCurrent(e.target.value)}
+            autoFocus
+          />
+          <label htmlFor="pw-new">Nova senha</label>
+          <input
+            id="pw-new"
+            type="password"
+            autoComplete="new-password"
+            value={next}
+            onChange={(e) => setNext(e.target.value)}
+          />
+          <label htmlFor="pw-confirm">Confirmar nova senha</label>
+          <input
+            id="pw-confirm"
+            type="password"
+            autoComplete="new-password"
+            value={confirmPw}
+            onChange={(e) => setConfirmPw(e.target.value)}
+          />
+          {error && (
+            <p className="login-error">
+              <TriangleAlert size={14} /> {error}
+            </p>
+          )}
+        </div>
+        <div className="modal-actions">
+          <button className="btn" onClick={onClose} disabled={busy} type="button">
+            cancelar
+          </button>
+          <button className="btn btn-primary" disabled={busy || !current || !next || !confirmPw} type="submit">
+            {busy ? "salvando…" : "alterar senha"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 function Confirm({ open, title, body, confirmLabel, onCancel, onConfirm, busy }) {
   if (!open) return null;
   return (
@@ -566,6 +664,7 @@ function ClosedTrades({ trades }) {
 export default function App() {
   const [authed, setAuthed] = useState(true);
   const [confirm, setConfirm] = useState(null);
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const [busy, setBusy] = useState(null);
   const [busyId, setBusyId] = useState(null);
   const [pair, setPair] = useState("");
@@ -774,6 +873,14 @@ export default function App() {
         </div>
 
         <div className="top-actions">
+          <button
+            className="btn btn-ghost btn-sm"
+            onClick={() => setPasswordOpen(true)}
+            title="alterar senha do painel"
+            type="button"
+          >
+            alterar senha
+          </button>
           <button
             className="icon-btn"
             onClick={async () => {
@@ -1171,6 +1278,12 @@ export default function App() {
         </span>
         <span>{data?.ts ? `dados de ${dateTime(data.ts)}` : ""}</span>
       </footer>
+
+      <PasswordModal
+        open={passwordOpen}
+        onClose={() => setPasswordOpen(false)}
+        onChanged={() => push("ok", "senha do painel alterada com sucesso")}
+      />
 
       <Confirm
         open={Boolean(confirm)}
