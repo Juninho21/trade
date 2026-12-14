@@ -565,7 +565,22 @@ async def notify_status() -> dict[str, Any]:
         "last_sent": state.get("last_sent"),
         "last_error": state.get("last_error"),
         "token_protected": bool(NOTIFY_TOKEN),
+        "state_file": str(NOTIFY_STATE),
+        "state_exists": NOTIFY_STATE.exists(),
+        "state_writable": _state_writable(),
+        "bootstrapped": bool(state.get("bootstrapped")),
     }
+
+
+def _state_writable() -> bool:
+    try:
+        NOTIFY_STATE.parent.mkdir(parents=True, exist_ok=True)
+        probe = NOTIFY_STATE.parent / ".write_probe"
+        probe.write_text("x")
+        probe.unlink()
+        return True
+    except Exception:  # noqa: BLE001
+        return False
 
 
 @app.post("/api/notify", dependencies=[Depends(require_notify)])
@@ -610,6 +625,35 @@ async def wa_send(body: WaSendBody) -> dict[str, Any]:
     if r.status_code >= 400:
         raise HTTPException(r.status_code, r.text[:300])
     return r.json()
+
+
+@app.post("/api/notify/run", dependencies=[Depends(require_session)])
+async def notify_run() -> dict[str, Any]:
+    """Executa um ciclo do notificador na hora (diagnóstico)."""
+    st = _notify_load()
+    seen = {int(x) for x in st.get("seen", [])}
+    data = await ft_get("/api/v1/trades", {"limit": 200})
+    trades = _as_list(data, "trades")
+    open_ids = [(_tid(t), t.get("pair")) for t in trades if t.get("is_open")]
+    fresh = [t for t in trades if t.get("is_open") and _tid(t) and _tid(t) not in seen]
+    closed = [t for t in trades if not t.get("is_open") and _tid(t) and _tid(t) not in seen]
+    sent: list[dict[str, Any]] = []
+    if _channels() and (fresh or closed):
+        for t in closed:
+            sent += await notify(_closed_message(t, 0.0, "manual"))
+            seen.add(_tid(t))
+        for t in fresh:
+            sent += await notify(_open_message(t, 0.0, "manual"))
+            seen.add(_tid(t))
+        _notify_save({**st, "seen": sorted(seen)[-500:], "bootstrapped": True})
+    return {
+        "open": open_ids,
+        "seen_before": len(seen),
+        "fresh": len(fresh),
+        "closed_new": len(closed),
+        "sent": sent,
+        "chat": _tg_chat(),
+    }
 
 
 @app.post("/api/telegram/discover", dependencies=[Depends(require_session)])
