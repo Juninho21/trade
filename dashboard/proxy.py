@@ -885,6 +885,23 @@ def _apply_admin_bootstrap() -> None:
     print(f"[dash] admin via bootstrap {action}: {email}", flush=True)
 
 
+def _sync_admin_env_keys() -> None:
+    """Recriptografa as chaves de exchange do admin a partir do ambiente (se presentes)."""
+    key = os.environ.get("FREQTRADE__EXCHANGE__KEY", "").strip()
+    secret = os.environ.get("FREQTRADE__EXCHANGE__SECRET", "").strip()
+    if not key or not secret:
+        return
+    admin = _q("SELECT * FROM users WHERE role = 'admin' ORDER BY id LIMIT 1", fetch="one")
+    if not admin:
+        return
+    if _dec(admin["binance_key"]) != key or _dec(admin["binance_secret"]) != secret:
+        _q(
+            "UPDATE users SET binance_key = ?, binance_secret = ? WHERE id = ?",
+            (_enc(key), _enc(secret), admin["id"]),
+        )
+        print("[dash] credenciais de exchange do admin sincronizadas do ambiente", flush=True)
+
+
 def _public_user(user: Any) -> dict[str, Any]:
     return {
         "id": user["id"],
@@ -2477,6 +2494,7 @@ async def _tg_command_loop() -> None:
 async def _start_notifier() -> None:
     _init_db()
     _apply_admin_bootstrap()
+    _sync_admin_env_keys()
     await bot_manager.start()
     asyncio.create_task(_notify_loop())
     asyncio.create_task(_tg_command_loop())
