@@ -37,6 +37,10 @@ FT_USER = os.environ.get("FREQTRADE_API_USER", "freqtrader")
 FT_PASS = os.environ.get("FREQTRADE_API_PASSWORD") or os.environ.get("FREQTRADE__API_SERVER__PASSWORD", "")
 DASH_PASS = os.environ.get("DASH_PASSWORD", "")
 DASH_SECRET = (os.environ.get("DASH_SECRET") or f"dash::{DASH_PASS}").encode()
+AUTH_FILE = pathlib.Path(
+    os.environ.get("DASH_AUTH_FILE", "/freqtrade/user_data/state/dash_password.json")
+)
+PBKDF2_ITER = 120_000
 COOKIE = "dash_session"
 SESSION_TTL = 12 * 3600
 WEB_DIR = pathlib.Path(os.environ.get("DASH_WEB_DIR", pathlib.Path(__file__).parent / "web"))
@@ -321,8 +325,53 @@ app = FastAPI(title="trade ops dashboard", docs_url=None, redoc_url=None)
 
 
 # --------------------------------------------------------------------- sessão
+def _load_auth() -> dict[str, str] | None:
+    try:
+        data = json.loads(AUTH_FILE.read_text())
+        if isinstance(data, dict) and data.get("salt") and data.get("hash"):
+            return data
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def _hash_pwd(password: str, salt_hex: str) -> str:
+    return hashlib.pbkdf2_hmac(
+        "sha256", password.encode(), bytes.fromhex(salt_hex), PBKDF2_ITER
+    ).hex()
+
+
+def _check_password(password: str) -> bool:
+    auth = _load_auth()
+    if auth:
+        try:
+            return hmac.compare_digest(_hash_pwd(password, auth["salt"]), auth["hash"])
+        except Exception:  # noqa: BLE001
+            return False
+    return bool(DASH_PASS) and hmac.compare_digest(password, DASH_PASS)
+
+
+def _set_password(password: str) -> None:
+    salt = secrets.token_hex(16)
+    data = {
+        "salt": salt,
+        "hash": _hash_pwd(password, salt),
+        "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    AUTH_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = AUTH_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=1))
+    tmp.replace(AUTH_FILE)
+
+
+def _session_secret() -> bytes:
+    auth = _load_auth()
+    tag = (auth["hash"][:16] if auth else "env").encode()
+    return DASH_SECRET + b"::" + tag
+
+
 def _sign(payload: str) -> str:
-    return hmac.new(DASH_SECRET, payload.encode(), hashlib.sha256).hexdigest()
+    return hmac.new(_session_secret(), payload.encode(), hashlib.sha256).hexdigest()
 
 
 def _make_token() -> str:
@@ -354,7 +403,7 @@ class LoginBody(BaseModel):
 
 @app.post("/api/login")
 def login(body: LoginBody) -> JSONResponse:
-    if not DASH_PASS or not hmac.compare_digest(body.password, DASH_PASS):
+    if not _check_password(body.password):
         raise HTTPException(status_code=401, detail="senha invalida")
     resp = JSONResponse({"ok": True})
     resp.set_cookie(
@@ -1207,6 +1256,7 @@ HELP_TEXT = (
     "/lucro - resultado realizado e em aberto\n"
     "/status - resumo rapido\n"
     "/painel - link da dashboard\n"
+    "/senha <nova_senha> - troca a senha do painel (so no chat do dono)\n"
     "/ajuda - esta lista"
 )
 
@@ -1215,19 +1265,62 @@ async def _tg_reply_for(text: str) -> str:
     raw = (text or "").strip()
     cmd = raw.split()[0].lower() if raw else ""
     base = cmd.split("@", 1)[0]
+    if base == "/senha":
+        return (
+            "Uso: /senha <nova_senha>\n"
+            "Troca a senha de login do painel (minimo 6 caracteres). "
+            "So funciona no chat do dono configurado no bot."
+        )
     if base == "/painel" or cmd in ("/dashboard", "/link", "/site"):
         return (
             f"Dashboard: {DASH_URL}\n"
-            "Login: use a senha do grupo de segredos dashboard-auth (DASH_PASSWORD)."
+            "Login: use a senha do painel (padrao DASH_PASSWORD; pode ser alterada com /senha no Telegram)."
         )
-    if cmd in ("/posicoes", "/posicoes@trade_juni_bot", "/ordens", "/abertas", "/carteira"):
+    if base in ("/posicoes", "/ordens", "/abertas", "/carteira"):
         return await _positions_text()
-    if cmd in ("/lucro", "/resultado"):
+    if base in ("/lucro", "/resultado"):
         return await _profit_text()
-    if cmd in ("/status", "/inicio", "/start"):
+    if base in ("/status", "/inicio", "/start"):
         pos = await _positions_text()
         return HELP_TEXT + "\n\n" + pos
     return HELP_TEXT
+
+
+async def _tg_handle_command(text: str, chat: str) -> str:
+    """Executa comandos com efeito (ex.: /senha) e devolve a resposta."""
+    raw = (text or "").strip()
+    if not raw:
+        return HELP_TEXT
+    parts = raw.split(None, 1)
+    base = parts[0].lower().split("@", 1)[0]
+    if base != "/senha":
+        return await _tg_reply_for(raw)
+    owner = _tg_chat()
+    if not owner or str(chat) != owner:
+        return (
+            "Comando /senha permitido apenas no chat do dono configurado "
+            "(TELEGRAM_CHAT)."
+        )
+    if len(parts) < 2 or not parts[1].strip():
+        return (
+            "Uso: /senha <nova_senha>\n"
+            "Minimo 6 caracteres. Apague a mensagem depois por seguranca."
+        )
+    new_password = parts[1].strip()
+    if len(new_password) < 6:
+        return "Senha muito curta: use pelo menos 6 caracteres."
+    if len(new_password) > 128:
+        return "Senha muito longa (maximo 128 caracteres)."
+    try:
+        _set_password(new_password)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[tg] falha ao alterar senha: {exc}", flush=True)
+        return "Nao consegui salvar a nova senha. Confira os logs do container."
+    print("[tg] senha do dashboard alterada via Telegram", flush=True)
+    return (
+        "Senha da dashboard alterada com sucesso. Sessoes antigas foram encerradas. "
+        "Apague a mensagem com a senha e esta confirmacao no Telegram."
+    )
 
 
 async def _tg_send(text: str, chat: str) -> bool:
@@ -1268,7 +1361,7 @@ async def _tg_poll_commands() -> None:
         if not str(chat) == _tg_chat() and _tg_chat():
             continue  # só responde o dono
         try:
-            await _tg_send(await _tg_reply_for(text), str(chat))
+            await _tg_send(await _tg_handle_command(text, str(chat)), str(chat))
         except Exception as exc:  # noqa: BLE001
             print(f"[bot] erro ao responder: {exc}", flush=True)
     st = _notify_load()

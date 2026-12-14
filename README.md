@@ -72,7 +72,10 @@ login próprio. O freqtrade continua com a API em 8080 **privada** — o proxy
   e `active_timeframe.txt`, o proxy encerra o freqtrade e sobe de novo com a nova
   configuração (o supervisor do proxy mantém o processo vivo).
 - Bot do Telegram: comandos `/status`, `/posicoes`, `/lucro`, `/painel` (link da dashboard)
-  são consultados a cada 1s (antes ficavam no ciclo de 20s do notificador).
+  e `/senha <nova_senha>` são consultados a cada 1s (antes ficavam no ciclo de 20s do
+  notificador). O `/senha` só funciona no chat do dono (`TELEGRAM_CHAT`/chat descoberto),
+  grava hash PBKDF2 em `user_data/state/dash_password.json` e invalida sessões antigas do
+  painel. Para voltar à senha da variável `DASH_PASSWORD`, remova esse arquivo.
 - `/api/health` responde 200 sempre que o dashboard está vivo e informa no corpo se o
   freqtrade responde; é o health check do serviço.
 
