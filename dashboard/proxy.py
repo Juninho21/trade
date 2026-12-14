@@ -433,12 +433,16 @@ NOTIFY_TOKEN = os.environ.get("NOTIFY_TOKEN", "").strip()
 NOTIFY_OPEN = os.environ.get("NOTIFY_OPEN", "1") == "1"
 NOTIFY_INTERVAL = max(10, int(os.environ.get("NOTIFY_INTERVAL", "20")))
 NOTIFY_STATE = pathlib.Path(os.environ.get("NOTIFY_STATE", "/freqtrade/user_data/state/notify_state.json"))
+WA_URL = os.environ.get("WA_URL", "http://127.0.0.1:8090").rstrip("/")
+WA_LOCAL = os.environ.get("WA_LOCAL", "1") != "0"
 
 
 def _channels() -> list[str]:
     out = []
     if CALLMEBOT_KEY:
         out.append("whatsapp")
+    if WA_LOCAL:
+        out.append("whatsapp_local")
     if TWILIO_SID and TWILIO_TOKEN and TWILIO_FROM:
         out.append("twilio")
     if TG_TOKEN and TG_CHAT:
@@ -457,6 +461,13 @@ async def _send_whatsapp(text: str) -> dict[str, Any]:
     body = r.text[:200]
     ok = r.status_code == 200 and "error" not in body.lower()
     return {"channel": "whatsapp", "ok": ok, "status": r.status_code, "detail": body}
+
+
+async def _send_whatsapp_local(text: str) -> dict[str, Any]:
+    async with httpx.AsyncClient(timeout=25) as c:
+        r = await c.post(f"{WA_URL}/send", json={"text": text})
+    ok = r.status_code == 200 and (r.json() if r.content else {}).get("ok") is True
+    return {"channel": "whatsapp_local", "ok": ok, "status": r.status_code, "detail": r.text[:200]}
 
 
 async def _send_twilio(text: str) -> dict[str, Any]:
@@ -480,7 +491,12 @@ async def notify(text: str) -> list[dict[str, Any]]:
     channels = _channels()
     if not channels:
         return [{"channel": "nenhum", "ok": False, "detail": "configure CALLMEBOT_APIKEY, Twilio ou Telegram"}]
-    senders = {"whatsapp": _send_whatsapp, "twilio": _send_twilio, "telegram": _send_telegram}
+    senders = {
+        "whatsapp": _send_whatsapp,
+        "whatsapp_local": _send_whatsapp_local,
+        "twilio": _send_twilio,
+        "telegram": _send_telegram,
+    }
     out = []
     for name in channels:
         try:
@@ -522,6 +538,43 @@ async def notify_endpoint(body: NotifyBody) -> dict[str, Any]:
     if not body.text.strip():
         raise HTTPException(400, "texto vazio")
     return {"results": await notify(body.text[:900])}
+
+
+@app.get("/api/whatsapp/status", dependencies=[Depends(require_session)])
+async def wa_status() -> dict[str, Any]:
+    try:
+        async with httpx.AsyncClient(timeout=10) as c:
+            r = await c.get(f"{WA_URL}/status")
+        return r.json()
+    except Exception as exc:  # noqa: BLE001
+        return {"booted": False, "connected": False, "error": f"serviço indisponível: {exc}"[:200]}
+
+
+class WaPairBody(BaseModel):
+    phone: str = ""
+
+
+@app.post("/api/whatsapp/pair", dependencies=[Depends(require_session)])
+async def wa_pair(body: WaPairBody) -> dict[str, Any]:
+    phone = (body.phone or NOTIFY_PHONE).strip()
+    async with httpx.AsyncClient(timeout=60) as c:
+        r = await c.post(f"{WA_URL}/pair", json={"phone": phone})
+    if r.status_code >= 400:
+        raise HTTPException(r.status_code, r.text[:300])
+    return r.json()
+
+
+class WaSendBody(BaseModel):
+    text: str
+
+
+@app.post("/api/whatsapp/send", dependencies=[Depends(require_session)])
+async def wa_send(body: WaSendBody) -> dict[str, Any]:
+    async with httpx.AsyncClient(timeout=40) as c:
+        r = await c.post(f"{WA_URL}/send", json={"text": body.text[:900], "to": NOTIFY_PHONE})
+    if r.status_code >= 400:
+        raise HTTPException(r.status_code, r.text[:300])
+    return r.json()
 
 
 @app.post("/api/notify/test", dependencies=[Depends(require_session)])
