@@ -14,8 +14,10 @@ Env:
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
+import json
 import os
 import pathlib
 import secrets
@@ -412,6 +414,216 @@ async def health() -> JSONResponse:
     # 200 sempre: o processo do dashboard está vivo. O estado do freqtrade vai no corpo,
     # e quem garante reinício do bot é o entrypoint (container morre se o freqtrade sair).
     return JSONResponse({"ok": True, "dashboard": True, "freqtrade": ok})
+
+
+
+# --------------------------------------------------------------- notificações
+# Canais suportados (basta configurar um):
+#   WhatsApp  -> CALLMEBOT_APIKEY   (grátis; a pessoa precisa liberar uma vez)
+#   SMS/WhatsApp Twilio -> TWILIO_ACCOUNT_SID + TWILIO_AUTH_TOKEN + TWILIO_FROM
+#   Telegram  -> TELEGRAM_TOKEN + TELEGRAM_CHAT
+NOTIFY_PHONE = os.environ.get("NOTIFY_PHONE", "5554991413601").strip()
+CALLMEBOT_KEY = os.environ.get("CALLMEBOT_APIKEY", "").strip()
+TWILIO_SID = os.environ.get("TWILIO_ACCOUNT_SID", "").strip()
+TWILIO_TOKEN = os.environ.get("TWILIO_AUTH_TOKEN", "").strip()
+TWILIO_FROM = os.environ.get("TWILIO_FROM", "").strip()
+TG_TOKEN = os.environ.get("TELEGRAM_TOKEN", "").strip()
+TG_CHAT = os.environ.get("TELEGRAM_CHAT", "").strip()
+NOTIFY_TOKEN = os.environ.get("NOTIFY_TOKEN", "").strip()
+NOTIFY_OPEN = os.environ.get("NOTIFY_OPEN", "1") == "1"
+NOTIFY_INTERVAL = max(10, int(os.environ.get("NOTIFY_INTERVAL", "20")))
+NOTIFY_STATE = pathlib.Path(os.environ.get("NOTIFY_STATE", "/freqtrade/user_data/state/notify_state.json"))
+
+
+def _channels() -> list[str]:
+    out = []
+    if CALLMEBOT_KEY:
+        out.append("whatsapp")
+    if TWILIO_SID and TWILIO_TOKEN and TWILIO_FROM:
+        out.append("twilio")
+    if TG_TOKEN and TG_CHAT:
+        out.append("telegram")
+    return out
+
+
+def _br(value: float, dec: int = 2) -> str:
+    return f"{value:,.{dec}f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+async def _send_whatsapp(text: str) -> dict[str, Any]:
+    params = {"phone": NOTIFY_PHONE, "text": text, "apikey": CALLMEBOT_KEY}
+    async with httpx.AsyncClient(timeout=25) as c:
+        r = await c.get("https://api.callmebot.com/whatsapp.php", params=params)
+    body = r.text[:200]
+    ok = r.status_code == 200 and "error" not in body.lower()
+    return {"channel": "whatsapp", "ok": ok, "status": r.status_code, "detail": body}
+
+
+async def _send_twilio(text: str) -> dict[str, Any]:
+    whatsapp = TWILIO_FROM.startswith("whatsapp:")
+    to = f"whatsapp:+{NOTIFY_PHONE.lstrip('+')}" if whatsapp else f"+{NOTIFY_PHONE.lstrip('+')}"
+    url = f"https://api.twilio.com/2010-04-01/Accounts/{TWILIO_SID}/Messages.json"
+    async with httpx.AsyncClient(timeout=25, auth=(TWILIO_SID, TWILIO_TOKEN)) as c:
+        r = await c.post(url, data={"From": TWILIO_FROM, "To": to, "Body": text})
+    return {"channel": "twilio", "ok": r.status_code < 300, "status": r.status_code, "detail": r.text[:200]}
+
+
+async def _send_telegram(text: str) -> dict[str, Any]:
+    url = f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage"
+    async with httpx.AsyncClient(timeout=25) as c:
+        r = await c.post(url, json={"chat_id": TG_CHAT, "text": text, "disable_web_page_preview": True})
+    return {"channel": "telegram", "ok": r.status_code < 300, "status": r.status_code, "detail": r.text[:200]}
+
+
+async def notify(text: str) -> list[dict[str, Any]]:
+    """Envia para todos os canais configurados e devolve o resultado de cada um."""
+    channels = _channels()
+    if not channels:
+        return [{"channel": "nenhum", "ok": False, "detail": "configure CALLMEBOT_APIKEY, Twilio ou Telegram"}]
+    senders = {"whatsapp": _send_whatsapp, "twilio": _send_twilio, "telegram": _send_telegram}
+    out = []
+    for name in channels:
+        try:
+            out.append(await senders[name](text))
+        except Exception as exc:  # noqa: BLE001
+            out.append({"channel": name, "ok": False, "detail": f"{type(exc).__name__}: {exc}"[:200]})
+    return out
+
+
+class NotifyBody(BaseModel):
+    text: str
+
+
+def require_notify(request: Request) -> None:
+    header = request.headers.get("x-notify-token") or ""
+    if NOTIFY_TOKEN and header and hmac.compare_digest(header, NOTIFY_TOKEN):
+        return
+    require_session(request)
+
+
+@app.get("/api/notify/status", dependencies=[Depends(require_session)])
+async def notify_status() -> dict[str, Any]:
+    state = _notify_load()
+    return {
+        "phone": NOTIFY_PHONE,
+        "channels": _channels(),
+        "ready": bool(_channels()),
+        "notify_open": NOTIFY_OPEN,
+        "interval_s": NOTIFY_INTERVAL,
+        "seen": len(state.get("seen", [])),
+        "last_sent": state.get("last_sent"),
+        "last_error": state.get("last_error"),
+        "token_protected": bool(NOTIFY_TOKEN),
+    }
+
+
+@app.post("/api/notify", dependencies=[Depends(require_notify)])
+async def notify_endpoint(body: NotifyBody) -> dict[str, Any]:
+    if not body.text.strip():
+        raise HTTPException(400, "texto vazio")
+    return {"results": await notify(body.text[:900])}
+
+
+@app.post("/api/notify/test", dependencies=[Depends(require_session)])
+async def notify_test() -> dict[str, Any]:
+    stamp = datetime.now(timezone.utc).strftime("%d/%m %H:%M UTC")
+    return {"results": await notify(f"Teste do trade ops - {stamp}")}
+
+
+def _notify_load() -> dict[str, Any]:
+    try:
+        return json.loads(NOTIFY_STATE.read_text())
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _notify_save(state: dict[str, Any]) -> None:
+    try:
+        NOTIFY_STATE.parent.mkdir(parents=True, exist_ok=True)
+        NOTIFY_STATE.write_text(json.dumps(state, indent=1))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _closed_message(t: dict[str, Any], equity: float, when: str) -> str:
+    pnl = _num(t.get("profit_abs", t.get("close_profit_abs")))
+    stake = _num(t.get("stake_amount"))
+    pct = (100 * pnl / stake) if stake else _num(t.get("profit_pct")) * 100
+    head = "LUCRO" if pnl >= 0 else "PERDA"
+    icon = "[+]" if pnl >= 0 else "[-]"
+    reason = t.get("exit_reason") or "-"
+    return (
+        f"{icon} {head} {_br(pnl)} USDT ({_br(pct)}%)\n"
+        f"{t.get('pair')} · {reason}\n"
+        f"equity {_br(equity)} USDT · {when}"
+    )
+
+
+def _open_message(t: dict[str, Any], equity: float, when: str) -> str:
+    return (
+        f"[>] ENTROU {t.get('pair')} a {_br(_num(t.get('open_rate')), 6)}\n"
+        f"stake {_br(_num(t.get('stake_amount')))} USDT · equity {_br(equity)} USDT · {when}"
+    )
+
+
+async def _notify_loop() -> None:
+    """Avisa no celular a cada posição aberta e a cada fechamento (lucro ou perda)."""
+    await asyncio.sleep(10)
+    state = _notify_load()
+    seen: set[int] = {int(x) for x in state.get("seen", [])}
+    if not state.get("bootstrapped"):
+        try:
+            data = await ft_get("/api/v1/trades", {"limit": 200})
+            for t in _as_list(data, "trades"):
+                if not t.get("is_open"):
+                    seen.add(int(t["id"]))
+            state = {"seen": sorted(seen), "bootstrapped": True, "last_sent": None, "last_error": None}
+            _notify_save(state)
+        except Exception:  # noqa: BLE001
+            pass
+
+    while True:
+        await asyncio.sleep(NOTIFY_INTERVAL)
+        if not _channels():
+            continue
+        try:
+            data = await ft_get("/api/v1/trades", {"limit": 200})
+            trades = _as_list(data, "trades")
+            fresh = [t for t in trades if t.get("is_open") and int(t["id"]) not in seen]
+            closed = [t for t in trades if not t.get("is_open") and int(t["id"]) not in seen]
+            if not fresh and not closed:
+                continue
+            equity = 0.0
+            try:
+                bal = await ft_get("/api/v1/balance")
+                equity = _num((bal.get("total") or {}).get("USDT")) or _num(bal.get("total_stake"))
+            except Exception:  # noqa: BLE001
+                pass
+            when = datetime.now(timezone.utc).strftime("%H:%M")
+            results = []
+            for t in closed:
+                results += await notify(_closed_message(t, equity, when))
+                seen.add(int(t["id"]))
+            if NOTIFY_OPEN:
+                for t in fresh:
+                    results += await notify(_open_message(t, equity, when))
+                    seen.add(int(t["id"]))
+            state = {
+                "seen": sorted(seen)[-500:],
+                "bootstrapped": True,
+                "last_sent": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "last_error": next((r.get("detail") for r in results if not r.get("ok")), None),
+            }
+            _notify_save(state)
+        except Exception as exc:  # noqa: BLE001
+            st = _notify_load()
+            st["last_error"] = f"{type(exc).__name__}: {exc}"[:200]
+            _notify_save(st)
+
+
+@app.on_event("startup")
+async def _start_notifier() -> None:
+    asyncio.create_task(_notify_loop())
 
 
 # ------------------------------------------------------------------ estático
