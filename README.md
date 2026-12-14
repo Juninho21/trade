@@ -71,8 +71,8 @@ login próprio. O freqtrade continua com a API em 8080 **privada** — o proxy
 - Trocar estratégia ou intervalo grava o estado em `user_data/state/active_strategy.txt`
   e `active_timeframe.txt`, o proxy encerra o freqtrade e sobe de novo com a nova
   configuração (o supervisor do proxy mantém o processo vivo).
-- Bot do Telegram: comandos `/status`, `/posicoes`, `/lucro` são consultados a cada 1s
-  (antes ficavam no ciclo de 20s do notificador).
+- Bot do Telegram: comandos `/status`, `/posicoes`, `/lucro`, `/painel` (link da dashboard)
+  são consultados a cada 1s (antes ficavam no ciclo de 20s do notificador).
 - `/api/health` responde 200 sempre que o dashboard está vivo e informa no corpo se o
   freqtrade responde; é o health check do serviço.
 

@@ -812,6 +812,7 @@ NOTIFY_INTERVAL = max(10, int(os.environ.get("NOTIFY_INTERVAL", "20")))
 NOTIFY_STATE = pathlib.Path(os.environ.get("NOTIFY_STATE", "/freqtrade/user_data/state/notify_state.json"))
 WA_URL = os.environ.get("WA_URL", "http://127.0.0.1:8090").rstrip("/")
 WA_LOCAL = os.environ.get("WA_LOCAL", "0") != "0"
+DASH_URL = os.environ.get("DASH_URL", "https://web--freqtrade-bot--mnq6nzmv44pp.code.run").strip()
 
 
 def _tg_chat() -> str:
@@ -1205,12 +1206,20 @@ HELP_TEXT = (
     "/posicoes - posicoes e ordens abertas agora\n"
     "/lucro - resultado realizado e em aberto\n"
     "/status - resumo rapido\n"
+    "/painel - link da dashboard\n"
     "/ajuda - esta lista"
 )
 
 
 async def _tg_reply_for(text: str) -> str:
-    cmd = (text or "").strip().split()[0].lower() if (text or "").strip() else ""
+    raw = (text or "").strip()
+    cmd = raw.split()[0].lower() if raw else ""
+    base = cmd.split("@", 1)[0]
+    if base == "/painel" or cmd in ("/dashboard", "/link", "/site"):
+        return (
+            f"Dashboard: {DASH_URL}\n"
+            "Login: use a senha do grupo de segredos dashboard-auth (DASH_PASSWORD)."
+        )
     if cmd in ("/posicoes", "/posicoes@trade_juni_bot", "/ordens", "/abertas", "/carteira"):
         return await _positions_text()
     if cmd in ("/lucro", "/resultado"):
