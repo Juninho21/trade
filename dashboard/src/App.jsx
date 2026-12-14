@@ -112,19 +112,265 @@ function useToasts() {
 
 /* ------------------------------------------------------------------ login */
 function Login({ onDone }) {
+  const [mode, setMode] = useState("login"); // login | forgot | setup | signup
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPw, setConfirmPw] = useState("");
+  const [binanceKey, setBinanceKey] = useState("");
+  const [binanceSecret, setBinanceSecret] = useState("");
+  const [dryRun, setDryRun] = useState(true);
   const [error, setError] = useState("");
+  const [info, setInfo] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [emailConfigured, setEmailConfigured] = useState(true);
+  const [resetMinutes, setResetMinutes] = useState(30);
+  const [signupOpen, setSignupOpen] = useState(false);
+
+  useEffect(() => {
+    api
+      .authStatus()
+      .then((status) => {
+        if (status.needs_setup) setMode("setup");
+        setEmailConfigured(Boolean(status.email_configured));
+        setSignupOpen(Boolean(status.signup_open));
+        if (status.reset_ttl_min) setResetMinutes(status.reset_ttl_min);
+      })
+      .catch(() => {});
+  }, []);
+
+  function switchMode(next) {
+    setMode(next);
+    setError("");
+    setInfo("");
+    setPassword("");
+    setConfirmPw("");
+  }
+
+  async function submit(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    setInfo("");
+    try {
+      if (mode === "forgot") {
+        const res = await api.forgotPassword(email);
+        setInfo(
+          `${res.message}${
+            res.email_configured ? "" : " (o servidor ainda não tem provedor de e-mail configurado)"
+          }`
+        );
+      } else if (mode === "setup") {
+        if (password !== confirmPw) throw new Error("as senhas não conferem");
+        await api.setupAdmin(email, password);
+        onDone();
+      } else if (mode === "signup") {
+        if (password !== confirmPw) throw new Error("as senhas não conferem");
+        await api.signup({
+          email,
+          password,
+          binance_key: binanceKey,
+          binance_secret: binanceSecret,
+          dry_run: dryRun,
+        });
+        onDone();
+      } else {
+        await api.login(email, password);
+        onDone();
+      }
+    } catch (err) {
+      setError(err.message || "não foi possível concluir");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const title =
+    mode === "forgot"
+      ? "Esqueci a senha"
+      : mode === "setup"
+        ? "Criar administrador"
+        : mode === "signup"
+          ? "Criar conta"
+          : "Entrar no painel";
+
+  return (
+    <div className="login-wrap">
+      <form className="login-card" onSubmit={submit}>
+        <div className="brand brand-lg">
+          <span className="brand-mark">
+            <Activity size={18} />
+          </span>
+          <div>
+            <strong>trade ops</strong>
+            <span>freqtrade · binance</span>
+          </div>
+        </div>
+        <h3 className="login-title">{title}</h3>
+        <label htmlFor="email">E-mail</label>
+        <input
+          id="email"
+          type="email"
+          autoFocus
+          autoComplete="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          placeholder="voce@email.com"
+        />
+        {mode !== "forgot" && (
+          <>
+            <label htmlFor="pw">{mode === "setup" ? "Senha" : "Senha"}</label>
+            <input
+              id="pw"
+              type="password"
+              autoComplete={mode === "setup" ? "new-password" : "current-password"}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="••••••••"
+            />
+          </>
+        )}
+        {mode === "setup" && (
+          <>
+            <label htmlFor="pw2">Confirmar senha</label>
+            <input
+              id="pw2"
+              type="password"
+              autoComplete="new-password"
+              value={confirmPw}
+              onChange={(e) => setConfirmPw(e.target.value)}
+              placeholder="••••••••"
+            />
+          </>
+        )}
+        {mode === "signup" && (
+          <>
+            <label htmlFor="pw2">Confirmar senha</label>
+            <input
+              id="pw2"
+              type="password"
+              autoComplete="new-password"
+              value={confirmPw}
+              onChange={(e) => setConfirmPw(e.target.value)}
+              placeholder="••••••••"
+            />
+            <label htmlFor="bkey">API Key da Binance (opcional)</label>
+            <input
+              id="bkey"
+              type="text"
+              value={binanceKey}
+              onChange={(e) => setBinanceKey(e.target.value)}
+              placeholder="deixe em branco para preencher depois"
+              autoComplete="off"
+            />
+            <label htmlFor="bsecret">API Secret da Binance (opcional)</label>
+            <input
+              id="bsecret"
+              type="password"
+              value={binanceSecret}
+              onChange={(e) => setBinanceSecret(e.target.value)}
+              placeholder="secret da API"
+              autoComplete="off"
+            />
+            <label className="check-row" htmlFor="dryrun">
+              <input
+                id="dryrun"
+                type="checkbox"
+                checked={dryRun}
+                onChange={(e) => setDryRun(e.target.checked)}
+              />
+              <span>Modo dry-run (simulado, sem ordens reais)</span>
+            </label>
+            <p className="login-hint">
+              Segurança: use uma API key somente Spot, sem permissão de saque, com IP whitelist.
+              As credenciais ficam criptografadas no servidor e cada usuário tem seu próprio bot.
+            </p>
+          </>
+        )}
+        {mode === "setup" && (
+          <p className="login-hint">
+            Primeiro acesso: este e-mail será o administrador (mínimo 6 caracteres na senha).
+          </p>
+        )}
+        {mode === "forgot" && (
+          <p className="login-hint">
+            Enviaremos um link para redefinir a senha (válido por {resetMinutes} min) para o e-mail
+            cadastrado.
+          </p>
+        )}
+        {error && (
+          <p className="login-error">
+            <TriangleAlert size={14} /> {error}
+          </p>
+        )}
+        {info && <p className="login-info">{info}</p>}
+        <button
+          className="btn btn-primary"
+          disabled={busy || !email || (mode !== "forgot" && !password)}
+          type="submit"
+        >
+          {busy
+            ? "enviando…"
+            : mode === "forgot"
+              ? "enviar link de redefinição"
+              : mode === "setup"
+                ? "criar administrador"
+                : mode === "signup"
+                  ? "criar conta"
+                  : "entrar"}
+        </button>
+        <div className="login-links">
+          {mode === "login" && (
+            <>
+              <button type="button" className="link-btn" onClick={() => switchMode("forgot")}>
+                esqueci minha senha
+              </button>
+              {signupOpen && (
+                <button type="button" className="link-btn" onClick={() => switchMode("signup")}>
+                  criar conta
+                </button>
+              )}
+            </>
+          )}
+          {mode === "forgot" && (
+            <button type="button" className="link-btn" onClick={() => switchMode("login")}>
+              voltar ao login
+            </button>
+          )}
+          {mode === "signup" && (
+            <button type="button" className="link-btn" onClick={() => switchMode("login")}>
+              já tenho conta — entrar
+            </button>
+          )}
+        </div>
+        <p className="login-foot">
+          O painel conversa com o freqtrade por dentro do container. Suas chaves da Binance não
+          passam pelo navegador.
+        </p>
+      </form>
+    </div>
+  );
+}
+
+function ResetPassword() {
+  const token = new URLSearchParams(window.location.search).get("token") || "";
+  const [password, setPassword] = useState("");
+  const [confirmPw, setConfirmPw] = useState("");
+  const [error, setError] = useState("");
+  const [info, setInfo] = useState("");
   const [busy, setBusy] = useState(false);
 
   async function submit(event) {
     event.preventDefault();
     setBusy(true);
     setError("");
+    setInfo("");
     try {
-      await api.login(password);
-      onDone();
-    } catch {
-      setError("senha inválida");
+      if (password.length < 6) throw new Error("a nova senha precisa ter pelo menos 6 caracteres");
+      if (password !== confirmPw) throw new Error("as senhas não conferem");
+      const res = await api.resetPassword(token, password);
+      setInfo(res.message || "senha redefinida com sucesso");
+    } catch (err) {
+      setError(err.message || "não foi possível redefinir a senha");
     } finally {
       setBusy(false);
     }
@@ -142,28 +388,48 @@ function Login({ onDone }) {
             <span>freqtrade · binance</span>
           </div>
         </div>
-        <label htmlFor="pw">Senha do painel</label>
-        <input
-          id="pw"
-          type="password"
-          autoFocus
-          autoComplete="current-password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          placeholder="••••••••"
-        />
-        {error && (
+        <h3 className="login-title">Redefinir senha</h3>
+        {!token ? (
           <p className="login-error">
-            <TriangleAlert size={14} /> {error}
+            <TriangleAlert size={14} /> Link inválido: token ausente.
           </p>
+        ) : (
+          <>
+            <label htmlFor="new-pw">Nova senha</label>
+            <input
+              id="new-pw"
+              type="password"
+              autoFocus
+              autoComplete="new-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            <label htmlFor="new-pw2">Confirmar nova senha</label>
+            <input
+              id="new-pw2"
+              type="password"
+              autoComplete="new-password"
+              value={confirmPw}
+              onChange={(e) => setConfirmPw(e.target.value)}
+            />
+            {error && (
+              <p className="login-error">
+                <TriangleAlert size={14} /> {error}
+              </p>
+            )}
+            {info && <p className="login-info">{info}</p>}
+            {!info && (
+              <button className="btn btn-primary" disabled={busy || !password} type="submit">
+                {busy ? "salvando…" : "redefinir senha"}
+              </button>
+            )}
+          </>
         )}
-        <button className="btn btn-primary" disabled={busy || !password}>
-          {busy ? "entrando…" : "entrar"}
-        </button>
-        <p className="login-foot">
-          O painel conversa com o freqtrade por dentro do container. Suas chaves da Binance não
-          passam pelo navegador.
-        </p>
+        <div className="login-links">
+          <a className="link-btn" href="/">
+            ir para o login
+          </a>
+        </div>
       </form>
     </div>
   );
@@ -434,6 +700,313 @@ function PasswordModal({ open, onClose, onChanged }) {
   );
 }
 
+function AccountModal({ open, onClose, onUpdated, push }) {
+  const [account, setAccount] = useState(null);
+  const [key, setKey] = useState("");
+  const [secret, setSecret] = useState("");
+  const [dryRun, setDryRun] = useState(true);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setKey("");
+    setSecret("");
+    setError("");
+    setBusy(false);
+    api
+      .account()
+      .then((res) => {
+        setAccount(res);
+        setDryRun(Boolean(res.user?.dry_run));
+      })
+      .catch((err) => setError(err.message || "não consegui carregar a conta"));
+  }, [open]);
+
+  if (!open) return null;
+
+  async function submit(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const payload = { dry_run: dryRun };
+      if (key.trim()) payload.binance_key = key.trim();
+      if (secret.trim()) payload.binance_secret = secret.trim();
+      const res = await api.saveCredentials(payload);
+      setAccount((prev) => ({
+        ...(prev || {}),
+        user: res.user,
+        binance_key_masked: res.binance_key_masked || prev?.binance_key_masked,
+      }));
+      setKey("");
+      setSecret("");
+      onUpdated?.(res.user);
+      push?.("ok", res.message || "credenciais salvas");
+    } catch (err) {
+      setError(err.message || "não consegui salvar as credenciais");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const user = account?.user;
+
+  return (
+    <div className="modal-backdrop" onClick={onClose} role="presentation">
+      <form
+        className="modal password-modal"
+        onClick={(e) => e.stopPropagation()}
+        onSubmit={submit}
+        role="dialog"
+        aria-modal="true"
+      >
+        <h3>Credenciais da API Binance</h3>
+        <p>
+          Cada usuário opera com a própria conta. A chave fica criptografada no servidor e o bot
+          usa somente Spot, sem alavancagem.
+        </p>
+        {account && (
+          <p className="login-hint">
+            chave cadastrada: {account.binance_key_masked || "nenhuma"} · modo:{" "}
+            {user?.dry_run ? "dry-run (simulado)" : "real"} · bot:{" "}
+            {account.bot_running ? "rodando" : "parado"}
+          </p>
+        )}
+        <div className="password-form">
+          <label htmlFor="api-key">API Key (deixe em branco para manter)</label>
+          <input
+            id="api-key"
+            type="text"
+            value={key}
+            onChange={(e) => setKey(e.target.value)}
+            autoComplete="off"
+            placeholder={account?.binance_key_masked || "cole a API key da Binance"}
+          />
+          <label htmlFor="api-secret">API Secret (deixe em branco para manter)</label>
+          <input
+            id="api-secret"
+            type="password"
+            value={secret}
+            onChange={(e) => setSecret(e.target.value)}
+            autoComplete="off"
+            placeholder="cole o secret da API"
+          />
+          <label className="check-row" htmlFor="api-dry">
+            <input
+              id="api-dry"
+              type="checkbox"
+              checked={dryRun}
+              onChange={(e) => setDryRun(e.target.checked)}
+            />
+            <span>Modo dry-run (simulado, sem ordens reais)</span>
+          </label>
+          <p className="login-hint">
+            Use API key somente Spot, sem permissão de saque, com IP whitelist. Ao salvar, o seu
+            bot é reiniciado para aplicar as credenciais.
+          </p>
+          {error && (
+            <p className="login-error">
+              <TriangleAlert size={14} /> {error}
+            </p>
+          )}
+        </div>
+        <div className="modal-actions">
+          <button className="btn" onClick={onClose} disabled={busy} type="button">
+            fechar
+          </button>
+          <button className="btn btn-primary" disabled={busy} type="submit">
+            {busy ? "salvando…" : "salvar credenciais"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function UsersModal({ open, onClose, me, push }) {
+  const [users, setUsers] = useState([]);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [role, setRole] = useState("user");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await api.users();
+      setUsers(res.users || []);
+      setError("");
+    } catch (err) {
+      setError(err.message || "não consegui carregar usuários");
+    }
+  }, []);
+
+  useEffect(() => {
+    if (open) {
+      setEmail("");
+      setPassword("");
+      setRole("user");
+      setError("");
+      setBusy(false);
+      load();
+    }
+  }, [open, load]);
+
+  if (!open) return null;
+
+  async function create(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await api.createUser(email, password, role);
+      setEmail("");
+      setPassword("");
+      setRole("user");
+      push("ok", "usuário criado");
+      await load();
+    } catch (err) {
+      setError(err.message || "não consegui criar o usuário");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function editEmail(user) {
+    const next = window.prompt("Novo e-mail:", user.email);
+    if (!next || next.trim().toLowerCase() === user.email) return;
+    try {
+      await api.updateUser(user.id, { email: next.trim() });
+      push("ok", "e-mail atualizado");
+      await load();
+    } catch (err) {
+      setError(err.message || "não consegui alterar o e-mail");
+    }
+  }
+
+  async function resetUserPassword(user) {
+    const next = window.prompt(`Nova senha para ${user.email} (mínimo 6 caracteres):`, "");
+    if (!next) return;
+    try {
+      await api.updateUser(user.id, { new_password: next });
+      push("ok", `senha de ${user.email} atualizada`);
+      setError("");
+    } catch (err) {
+      setError(err.message || "não consegui alterar a senha");
+    }
+  }
+
+  async function removeUser(user) {
+    if (!window.confirm(`Remover o usuário ${user.email}?`)) return;
+    try {
+      await api.deleteUser(user.id);
+      push("ok", "usuário removido");
+      await load();
+    } catch (err) {
+      setError(err.message || "não consegui remover");
+    }
+  }
+
+  return (
+    <div className="modal-backdrop" onClick={onClose} role="presentation">
+      <div
+        className="modal users-modal"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+      >
+        <h3>Usuários do painel</h3>
+        <p>Cadastre pessoas com e-mail e senha. Administradores podem trocar estratégia, intervalo e usuários.</p>
+        <form className="password-form" onSubmit={create}>
+          <div className="user-create-grid">
+            <div>
+              <label htmlFor="new-user-email">E-mail</label>
+              <input
+                id="new-user-email"
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="pessoa@email.com"
+              />
+            </div>
+            <div>
+              <label htmlFor="new-user-pw">Senha inicial</label>
+              <input
+                id="new-user-pw"
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="mín. 6 caracteres"
+              />
+            </div>
+            <div>
+              <label htmlFor="new-user-role">Papel</label>
+              <select id="new-user-role" value={role} onChange={(e) => setRole(e.target.value)}>
+                <option value="user">usuário</option>
+                <option value="admin">administrador</option>
+              </select>
+            </div>
+          </div>
+          <div className="modal-actions users-create-actions">
+            <button
+              className="btn btn-primary"
+              type="submit"
+              disabled={busy || !email || password.length < 6}
+            >
+              {busy ? "adicionando…" : "adicionar usuário"}
+            </button>
+          </div>
+        </form>
+        {error && (
+          <p className="login-error">
+            <TriangleAlert size={14} /> {error}
+          </p>
+        )}
+        <div className="users-list">
+          {users.map((u) => (
+            <div className="user-row" key={u.id}>
+              <div className="user-id">
+                <strong>{u.email}</strong>
+                <span className="tag">{u.role}</span>
+                {me?.id === u.id && <span className="tag ml">você</span>}
+              </div>
+              <div className="user-actions">
+                <button className="btn btn-ghost btn-sm" type="button" onClick={() => editEmail(u)}>
+                  email
+                </button>
+                {me?.id !== u.id && (
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    type="button"
+                    onClick={() => resetUserPassword(u)}
+                  >
+                    senha
+                  </button>
+                )}
+                {me?.id !== u.id && (
+                  <button
+                    className="btn btn-ghost btn-sm btn-danger"
+                    type="button"
+                    onClick={() => removeUser(u)}
+                  >
+                    remover
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="modal-actions">
+          <button className="btn" onClick={onClose} type="button">
+            fechar
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function Confirm({ open, title, body, confirmLabel, onCancel, onConfirm, busy }) {
   if (!open) return null;
   return (
@@ -661,10 +1234,13 @@ function ClosedTrades({ trades }) {
 }
 
 /* -------------------------------------------------------------------- app */
-export default function App() {
+function DashboardApp() {
   const [authed, setAuthed] = useState(true);
+  const [currentUser, setCurrentUser] = useState(null);
   const [confirm, setConfirm] = useState(null);
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [usersOpen, setUsersOpen] = useState(false);
   const [busy, setBusy] = useState(null);
   const [busyId, setBusyId] = useState(null);
   const [pair, setPair] = useState("");
@@ -677,6 +1253,25 @@ export default function App() {
   useEffect(() => {
     if (error?.code === 401) setAuthed(false);
   }, [error]);
+
+  useEffect(() => {
+    if (!authed) {
+      setCurrentUser(null);
+      return undefined;
+    }
+    let alive = true;
+    api
+      .me()
+      .then((res) => {
+        if (alive) setCurrentUser(res.user);
+      })
+      .catch((err) => {
+        if (alive && err.code === 401) setAuthed(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [authed]);
 
   useEffect(() => {
     if (!authed) return undefined;
@@ -870,9 +1465,33 @@ export default function App() {
           <Pill tone={state === "running" ? "ok" : "warn"}>{state}</Pill>
           <Pill tone="neutral">{bot.timeframe || "—"}</Pill>
           <Pill tone="neutral">{usd(bot.stake_amount ?? 0, 0)}/trade</Pill>
+          {currentUser && (
+            <Pill tone="neutral">
+              {currentUser.email}
+              {currentUser.role === "admin" ? " · admin" : ""}
+            </Pill>
+          )}
         </div>
 
         <div className="top-actions">
+          <button
+            className="btn btn-ghost btn-sm"
+            onClick={() => setAccountOpen(true)}
+            title="credenciais da API Binance"
+            type="button"
+          >
+            API Binance
+          </button>
+          {currentUser?.role === "admin" && (
+            <button
+              className="btn btn-ghost btn-sm"
+              onClick={() => setUsersOpen(true)}
+              title="gerenciar usuários"
+              type="button"
+            >
+              usuários
+            </button>
+          )}
           <button
             className="btn btn-ghost btn-sm"
             onClick={() => setPasswordOpen(true)}
@@ -1285,6 +1904,20 @@ export default function App() {
         onChanged={() => push("ok", "senha do painel alterada com sucesso")}
       />
 
+      <AccountModal
+        open={accountOpen}
+        onClose={() => setAccountOpen(false)}
+        onUpdated={(user) => setCurrentUser((prev) => ({ ...(prev || {}), ...user }))}
+        push={push}
+      />
+
+      <UsersModal
+        open={usersOpen}
+        onClose={() => setUsersOpen(false)}
+        me={currentUser}
+        push={push}
+      />
+
       <Confirm
         open={Boolean(confirm)}
         title={confirm?.title}
@@ -1312,4 +1945,10 @@ export default function App() {
       </div>
     </div>
   );
+}
+
+export default function App() {
+  const path = window.location.pathname.replace(/\/+$/, "");
+  if (path === "/reset-password") return <ResetPassword />;
+  return <DashboardApp />;
 }

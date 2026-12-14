@@ -30,6 +30,22 @@ O repositório está **público** hoje: o Northflank só conseguiu clonar assim,
 não tem conta Git vinculada. Para voltar a privado, conecte o GitHub em
 Project → Integrations → Git e depois `gh api -X PATCH repos/Juninho21/trade -F private=true`.
 
+
+### Multiusuário (variáveis de ambiente relevantes)
+
+- `DASH_SECRET`: chave fixa para criptografar as API keys da Binance no SQLite (defina uma vez;
+  mudar depois invalida as credenciais salvas).
+- `DASH_SIGNUP_OPEN`: `1` (padrão) permite cadastro público em "criar conta"; `0` fecha.
+- `MAX_USER_BOTS`: número máximo de processos freqtrade simultâneos (padrão `3`);
+  cada bot usa uma porta interna `8080 + id` (admin = 8080, próximo usuário = 8081...).
+- `BOT_STATE_DIR`: pasta persistente dos bots dos usuários (padrão
+  `/freqtrade/user_data/state/users`).
+- `DASH_USERS_DB`: caminho do SQLite de usuários (padrão
+  `/freqtrade/user_data/state/dash_users.sqlite`).
+- A imagem instala `cryptography>=42` para o Fernet das credenciais.
+- O volume `trade` em `/freqtrade/user_data/state` guarda o banco de usuários, configs e
+  SQLite de cada bot; o admin continua no `tradesv3.live.sqlite` existente.
+
 ---
 
 Passo a passo original (para reproduzir em outro projeto/time):

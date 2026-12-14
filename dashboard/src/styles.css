@@ -889,3 +889,76 @@ body {
   border-color: rgba(56, 189, 248, 0.5);
   box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.12);
 }
+
+.login-title { margin: 0 0 4px; font-size: 14px; font-weight: 620; }
+.login-hint { margin: 0; font-size: 11.5px; color: var(--muted); line-height: 1.45; }
+.login-info {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(34, 197, 94, 0.35);
+  background: rgba(34, 197, 94, 0.08);
+  color: #8ee7a8;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.login-links { display: flex; justify-content: center; gap: 12px; }
+.link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #8ed8fb;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.link-btn:hover { color: #c5ecff; }
+
+.users-modal { width: min(620px, 100%); max-height: 90vh; overflow-y: auto; }
+.users-modal p { margin-bottom: 12px; }
+.user-create-grid {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 0.8fr;
+  gap: 10px;
+}
+.user-create-grid > div { display: flex; flex-direction: column; }
+.user-create-grid select {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #0b1119;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+.users-create-actions { padding: 0 0 12px; justify-content: flex-end; }
+.users-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 0 16px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+.user-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.02);
+}
+.user-id { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; min-width: 0; }
+.user-id strong { font-size: 12.5px; word-break: break-all; }
+.user-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+@media (max-width: 640px) {
+  .user-create-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+.check-row { display: flex; align-items: center; gap: 8px; margin: 4px 0 2px; font-size: 13px; color: #cbd5e1; }
+.check-row input { width: auto; margin: 0; }

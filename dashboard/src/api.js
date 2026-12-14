@@ -21,8 +21,59 @@ async function request(path, options = {}) {
 }
 
 export const api = {
-  login: (password) =>
-    request("/api/login", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ password }) }),
+  authStatus: () => request("/api/auth/status"),
+  login: (email, password) =>
+    request("/api/login", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ email, password }),
+    }),
+  setupAdmin: (email, password) =>
+    request("/api/auth/setup", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ email, password }),
+    }),
+  signup: (payload) =>
+    request("/api/auth/signup", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(payload),
+    }),
+  account: () => request("/api/account"),
+  saveCredentials: (payload) =>
+    request("/api/account/credentials", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(payload),
+    }),
+  forgotPassword: (email) =>
+    request("/api/auth/forgot", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ email }),
+    }),
+  resetPassword: (token, new_password) =>
+    request("/api/auth/reset", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ token, new_password }),
+    }),
+  me: () => request("/api/me"),
+  users: () => request("/api/users"),
+  createUser: (email, password, role) =>
+    request("/api/users", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ email, password, role }),
+    }),
+  updateUser: (id, payload) =>
+    request(`/api/users/${id}`, {
+      method: "PATCH",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(payload),
+    }),
+  deleteUser: (id) => request(`/api/users/${id}`, { method: "DELETE" }),
   logout: () => request("/api/logout", { method: "POST" }),
   changePassword: (current_password, new_password) =>
     request("/api/password/change", {

@@ -13,7 +13,7 @@ FROM freqtradeorg/freqtrade:stable
 USER root
 
 # O proxy usa fastapi/uvicorn/httpx; a imagem já traz fastapi+uvicorn (api_server).
-RUN pip install --no-cache-dir "httpx>=0.27" "fastapi>=0.115" "uvicorn>=0.30"
+RUN pip install --no-cache-dir "httpx>=0.27" "fastapi>=0.115" "uvicorn>=0.30" "cryptography>=42"
 
 COPY --chown=ftuser:ftuser user_data/config.json /freqtrade/user_data/config.json
 COPY --chown=ftuser:ftuser user_data/strategies /freqtrade/user_data/strategies
