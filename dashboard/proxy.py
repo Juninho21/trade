@@ -727,6 +727,150 @@ def _open_message(t: dict[str, Any], equity: float, when: str) -> str:
     )
 
 
+
+# ------------------------------------------------- telegram: comandos do bot
+def _fmt_pct(v: float) -> str:
+    return f"{v:+.2f}".replace(".", ",") + "%"
+
+
+async def _positions_text() -> str:
+    """Texto com as posições/ordens abertas agora."""
+    status = await ft_get("/api/v1/status")
+    trades = _as_list(status, "trades")
+    try:
+        bal = await ft_get("/api/v1/balance")
+        equity = _num((bal.get("total") or {}).get("USDT")) or _num(bal.get("total_stake"))
+        free = _num(bal.get("free"))
+    except Exception:  # noqa: BLE001
+        equity = free = 0.0
+    try:
+        profit = await ft_get("/api/v1/profit")
+        realized = _num(profit.get("profit_closed_coin"))
+    except Exception:  # noqa: BLE001
+        realized = 0.0
+
+    if not trades:
+        return (
+            f"Nenhuma posição aberta agora.\n"
+            f"equity {_br(equity)} USDT · realizado {_br(realized)} USDT\n"
+            f"o bot está procurando sinal entre os pares."
+        )
+
+    lines = [f"POSIÇÕES ABERTAS ({len(trades)})"]
+    total_stake = 0.0
+    pending = 0
+    for t in trades:
+        stake = _num(t.get("stake_amount"))
+        total_stake += stake
+        pnl = _num(t.get("profit_abs", 0))
+        pct = (100 * pnl / stake) if stake else _num(t.get("profit_pct")) * 100
+        entry = _num(t.get("open_rate"))
+        cur = _num(t.get("current_rate"), entry)
+        op = t.get("open_date")
+        try:
+            mins = int((datetime.now(timezone.utc) - datetime.fromisoformat(str(op).replace("Z", "+00:00").replace(" ", "T"))).total_seconds() // 60)
+            dur = f"{mins}min" if mins < 60 else f"{mins // 60}h{mins % 60:02d}"
+        except Exception:  # noqa: BLE001
+            dur = "-"
+        orders = t.get("orders") or []
+        oo = sum(1 for o in orders if str(o.get("status", "")).lower() in ("open", "new", "partially_filled"))
+        pending += oo
+        lines.append(
+            f"\n{t.get('pair')} · {_br(stake)} USDT · {_br(entry, 6)} -> {_br(cur, 6)}\n"
+            f"  {_fmt_pct(pct)} ({_br(pnl)} USDT) · {dur}"
+            + (f" · {oo} ordem(ns) pendente(s)" if oo else "")
+        )
+    lines.append(
+        f"\nEm ordens: {_br(total_stake)} de {_br(equity)} USDT"
+        f" ({_br(100 * total_stake / max(equity, 0.01), 1)}%)"
+    )
+    lines.append(f"livre {_br(free)} USDT · realizado {_br(realized)} USDT · pendentes {pending}")
+    return "\n".join(lines)
+
+
+async def _profit_text() -> str:
+    profit = await ft_get("/api/v1/profit")
+    status = await ft_get("/api/v1/status")
+    trades = _as_list(status, "trades")
+    unreal = sum(_num(t.get("profit_abs")) for t in trades)
+    closed = _num(profit.get("closed_trade_count"))
+    wins = _num(profit.get("winning_trades"))
+    return (
+        f"RESULTADO\n"
+        f"realizado: {_br(_num(profit.get('profit_closed_coin')))} USDT\n"
+        f"em aberto: {_br(unreal)} USDT\n"
+        f"trades: {int(_num(profit.get('total_trades')))} totais\n"
+        f"trades fechados: {int(closed)} · acertos: {int(wins)}"
+    )
+
+
+HELP_TEXT = (
+    "Comandos do trade ops:\n"
+    "/posicoes - posicoes e ordens abertas agora\n"
+    "/lucro - resultado realizado e em aberto\n"
+    "/status - resumo rapido\n"
+    "/ajuda - esta lista"
+)
+
+
+async def _tg_reply_for(text: str) -> str:
+    cmd = (text or "").strip().split()[0].lower() if (text or "").strip() else ""
+    if cmd in ("/posicoes", "/posicoes@trade_juni_bot", "/ordens", "/abertas", "/carteira"):
+        return await _positions_text()
+    if cmd in ("/lucro", "/resultado"):
+        return await _profit_text()
+    if cmd in ("/status", "/inicio", "/start"):
+        pos = await _positions_text()
+        return HELP_TEXT + "\n\n" + pos
+    return HELP_TEXT
+
+
+async def _tg_send(text: str, chat: str) -> bool:
+    async with httpx.AsyncClient(timeout=25) as c:
+        r = await c.post(
+            f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
+            json={"chat_id": chat, "text": text[:4000], "disable_web_page_preview": True},
+        )
+    return r.status_code < 300
+
+
+@app.get("/api/telegram/reply", dependencies=[Depends(require_session)])
+async def tg_reply_preview(cmd: str = "/posicoes") -> dict[str, Any]:
+    """Mostra (sem enviar) o texto que o bot responderia ao comando."""
+    return {"cmd": cmd, "text": await _tg_reply_for(cmd)}
+
+
+async def _tg_poll_commands() -> None:
+    """Responde os comandos recebidos no bot (/posicoes, /lucro, ...)."""
+    st = _notify_load()
+    offset = int(st.get("tg_offset") or 0)
+    url = f"https://api.telegram.org/bot{TG_TOKEN}/getUpdates"
+    params: dict[str, Any] = {"timeout": 0, "limit": 20}
+    if offset:
+        params["offset"] = offset
+    async with httpx.AsyncClient(timeout=25) as c:
+        r = await c.get(url, params=params)
+    updates = r.json().get("result") or []
+    if not updates:
+        return
+    for upd in updates:
+        offset = max(offset, int(upd.get("update_id", 0)) + 1)
+        msg = upd.get("message") or upd.get("edited_message") or {}
+        chat = (msg.get("chat") or {}).get("id")
+        text = msg.get("text") or ""
+        if not chat:
+            continue
+        if not str(chat) == _tg_chat() and _tg_chat():
+            continue  # só responde o dono
+        try:
+            await _tg_send(await _tg_reply_for(text), str(chat))
+        except Exception as exc:  # noqa: BLE001
+            print(f"[bot] erro ao responder: {exc}", flush=True)
+    st = _notify_load()
+    st["tg_offset"] = offset
+    _notify_save(st)
+
+
 async def _notify_loop() -> None:
     """Avisa no celular a cada posição aberta e a cada fechamento (lucro ou perda)."""
     await asyncio.sleep(10)
@@ -745,6 +889,11 @@ async def _notify_loop() -> None:
 
     while True:
         await asyncio.sleep(NOTIFY_INTERVAL)
+        if TG_TOKEN:
+            try:
+                await _tg_poll_commands()
+            except Exception as exc:  # noqa: BLE001
+                print(f"[bot] poll falhou: {exc}", flush=True)
         if not _channels():
             continue
         try:
