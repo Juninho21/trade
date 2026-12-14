@@ -962,3 +962,179 @@ body {
 
 .check-row { display: flex; align-items: center; gap: 8px; margin: 4px 0 2px; font-size: 13px; color: #cbd5e1; }
 .check-row input { width: auto; margin: 0; }
+
+/* ===================== responsividade mobile/tablet (v2) ===================== */
+@media (max-width: 1120px) {
+  /* o grid vira 1 coluna: sem isso, os spans 8/4/7/5 criam colunas implicitas e quebram o layout */
+  .grid { grid-template-columns: minmax(0, 1fr); }
+  .candles-panel,
+  .side-stack,
+  .positions-panel,
+  .chart-panel,
+  .kpis,
+  .strategies-panel,
+  .span-2,
+  .span-3,
+  .span-12 { grid-column: 1 / -1; }
+  .side-stack { width: 100%; min-width: 0; }
+  .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 900px) {
+  .topbar { position: static; flex-wrap: wrap; gap: 10px; padding: 12px; }
+  .brand { flex: 1 1 100%; min-width: 0; }
+  .brand > div { min-width: 0; }
+  .brand span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chips { order: 2; width: 100%; margin-left: 0; flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; -webkit-overflow-scrolling: touch; }
+  .top-actions { order: 3; width: 100%; margin-left: 0; justify-content: flex-start; flex-wrap: wrap; gap: 8px; }
+  .top-actions .btn { flex: 0 1 auto; justify-content: center; min-height: 36px; }
+  .top-actions .icon-btn { width: 36px; height: 36px; }
+  .panel-head { flex-direction: column; align-items: stretch; gap: 8px; }
+  .panel-head > div { min-width: 0; }
+  .head-right { width: 100%; justify-content: flex-start; flex-wrap: wrap; gap: 8px; }
+  .filters { width: 100%; flex-direction: column; align-items: stretch; }
+  .filters .seg { width: 100%; }
+  .filters .seg button { flex: 1; min-height: 36px; }
+  .search { width: 100%; }
+  .search input { width: 100%; flex: 1; min-width: 0; }
+  .pair-tabs { width: 100%; flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+  .pair-tabs::-webkit-scrollbar { display: none; }
+  .pair-tab { flex: none; min-height: 34px; }
+  .candles-panel { min-height: 0; }
+  .candles-panel .candles { flex: none; width: 100%; height: 300px; min-height: 300px; }
+  .chart svg { height: 190px; }
+  .foot { flex-direction: column; gap: 4px; }
+}
+
+@media (max-width: 640px) {
+  .app { padding: 8px 8px 24px; gap: 10px; }
+  .topbar { padding: 10px; border-radius: 12px; }
+  .brand-mark { width: 32px; height: 32px; }
+  .brand strong { font-size: 13px; }
+  .brand span { font-size: 10.5px; }
+  .chips { gap: 5px; }
+  .pill { font-size: 9.5px; padding: 4px 7px; letter-spacing: 0.2px; }
+  .top-actions { gap: 6px; }
+  .top-actions .btn { flex: 1 1 auto; padding: 8px 9px; font-size: 11.5px; }
+  .top-actions .icon-btn { margin-left: auto; }
+
+  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .kpi { padding: 10px 11px; gap: 4px; border-radius: 11px; }
+  .kpi-label { font-size: 9.5px; line-height: 1.25; }
+  .kpi-value { font-size: 16px; overflow-wrap: anywhere; }
+  .kpi-hint { font-size: 10.5px; overflow-wrap: anywhere; }
+
+  .panel-head { padding: 11px 12px 8px; gap: 6px; }
+  .panel-head h2 { font-size: 12.5px; }
+  .panel-head p { font-size: 10.5px; line-height: 1.4; }
+  .actions { padding: 0 12px 11px; gap: 6px; }
+  .actions .btn { flex: 1 1 calc(50% - 3px); justify-content: center; min-height: 38px; padding: 8px 8px; font-size: 11.5px; }
+  .actions .btn-danger { flex-basis: 100%; }
+  .btn { padding: 8px 10px; font-size: 12px; }
+  .btn-sm { padding: 6px 9px; font-size: 11.5px; min-height: 32px; }
+  .enter-row { padding: 0 12px 11px; }
+  .enter-row select { min-height: 38px; font-size: 14px; }
+  .facts { padding: 10px 12px 12px; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .facts dd { font-size: 11px; overflow-wrap: anywhere; }
+
+  .profit-body { padding: 2px 12px 12px; gap: 8px; }
+  .profit-hero { font-size: 24px; overflow-wrap: anywhere; }
+  .profit-rows { gap: 6px; }
+  .profit-rows dd { font-size: 11px; }
+
+  .candles-panel .candles { height: 255px; min-height: 255px; padding: 0 0 2px; }
+  .candles-legend { padding: 8px 12px 11px; gap: 7px 10px; font-size: 9.5px; }
+  .chart { padding: 2px 6px 8px; }
+  .chart svg { height: 175px; }
+  .chart-foot { font-size: 10px; gap: 8px; }
+
+  .table-scroll { max-height: none; overflow: visible; }
+  .table-scroll.short { max-height: none; }
+  .table, .table tbody, .table tr, .table td { display: block; width: 100%; }
+  .table thead { display: none; }
+  .table tr { padding: 9px 12px; border-bottom: 1px solid var(--line-soft); }
+  .table tr:last-child { border-bottom: 0; }
+  .table tbody tr:hover { background: transparent; }
+  .table td { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 3px 0; border: 0; font-size: 11.5px; text-align: right; min-width: 0; overflow-wrap: anywhere; }
+  .table td::before { content: attr(data-label); flex: 0 0 82px; color: var(--muted); font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.4px; text-align: left; line-height: 1.5; }
+  .table td[data-label=""]::before { content: none; }
+  .table td[data-label=""] { justify-content: flex-end; padding-top: 6px; }
+  .table td .pair { justify-content: flex-end; }
+  .table td:first-child { padding-bottom: 6px; }
+  .table td > .btn { width: 100%; justify-content: center; }
+
+  .strategy-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 0 12px 10px; }
+  .strategy-card { padding: 11px; gap: 6px; }
+  .strategy-desc { font-size: 11.5px; }
+  .strategy-facts { gap: 4px; }
+  .strategy-facts dd { font-size: 10.5px; }
+  .strategies-note { padding: 0 12px 12px; font-size: 10.5px; }
+  .timeframe-bar { flex-direction: column; align-items: stretch; gap: 6px; padding: 0 12px 10px; }
+  .timeframe-seg { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  .timeframe-seg button { padding: 8px 0; font-size: 11.5px; text-align: center; }
+
+  /* iOS: inputs com 16px evitam zoom automatico ao focar */
+  .login-card input,
+  .password-form input,
+  .user-create-grid select,
+  .search input,
+  .enter-row select { font-size: 16px; }
+
+  .login-wrap { padding: 12px; }
+  .login-card { padding: 18px 16px; border-radius: 14px; gap: 10px; }
+  .login-links { flex-wrap: wrap; gap: 8px 14px; }
+  .modal-backdrop { padding: 12px; }
+  .modal { padding: 16px; border-radius: 14px; width: 100%; max-height: 92dvh; overflow-y: auto; }
+  .modal-actions { flex-direction: column-reverse; }
+  .modal-actions .btn { width: 100%; justify-content: center; min-height: 40px; }
+  .users-modal { width: 100%; }
+  .user-row { align-items: flex-start; }
+  .user-actions { width: 100%; }
+  .user-actions .btn { flex: 1 1 auto; justify-content: center; }
+  .toasts { left: 8px; right: 8px; bottom: 8px; }
+  .toast { max-width: none; }
+}
+
+@media (max-width: 360px) {
+  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .facts { grid-template-columns: minmax(0, 1fr); }
+  .profit-rows { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .top-actions .btn { flex: 1 1 calc(50% - 3px); }
+  .top-actions .icon-btn { margin-left: 0; }
+  .actions .btn { flex-basis: calc(50% - 3px); }
+}
+
+@media (max-width: 330px) {
+  .kpis { grid-template-columns: minmax(0, 1fr); }
+  .top-actions .btn { flex-basis: 100%; }
+  .actions .btn { flex-basis: 100%; }
+}
+
+/* mobile: monitoramento primeiro, estrategias depois */
+@media (max-width: 640px) {
+  .grid > .kpis { order: 0; }
+  .grid > .candles-panel { order: 1; }
+  .grid > .side-stack { order: 2; }
+  .grid > .positions-panel { order: 3; }
+  .grid > .chart-panel { order: 4; }
+  .grid > .strategies-panel { order: 5; }
+  .grid > .span-12 { order: 6; }
+
+  .subhead { flex-direction: column; align-items: flex-start; gap: 2px; padding: 11px 12px 4px; }
+  .subhead .muted.small { font-size: 10px; line-height: 1.4; }
+  .empty { padding: 16px 12px 18px; }
+  .empty.small { padding: 12px 12px 14px; }
+
+  .strategy-grid { gap: 7px; }
+  .strategy-card { padding: 10px 11px; }
+  .strategy-desc { font-size: 11px; line-height: 1.4; }
+  .strategy-facts { gap: 3px; }
+  .strategy-facts dt { font-size: 9px; }
+  .strategy-facts dd { font-size: 10px; }
+  .strategy-horizon { font-size: 10px; }
+  .candles-legend { font-size: 10px; }
+}
+
+@media (max-width: 640px) {
+  .chips { flex-wrap: wrap; overflow-x: visible; }
+}
