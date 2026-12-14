@@ -15,11 +15,6 @@ USER root
 # O proxy usa fastapi/uvicorn/httpx; a imagem já traz fastapi+uvicorn (api_server).
 RUN pip install --no-cache-dir "httpx>=0.27" "fastapi>=0.115" "uvicorn>=0.30"
 
-# WhatsApp (nao oficial, neonize) em venv separado: nao briga com as versoes do freqtrade
-RUN python -m venv /opt/wa \
-    && /opt/wa/bin/pip install --no-cache-dir -U pip \
-    && /opt/wa/bin/pip install --no-cache-dir "neonize>=0.12" "fastapi>=0.115" "uvicorn>=0.30"
-
 COPY --chown=ftuser:ftuser user_data/config.json /freqtrade/user_data/config.json
 COPY --chown=ftuser:ftuser user_data/strategies /freqtrade/user_data/strategies
 COPY --chown=ftuser:ftuser dashboard/proxy.py /freqtrade/dashboard/proxy.py

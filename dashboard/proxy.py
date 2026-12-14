@@ -434,7 +434,7 @@ NOTIFY_OPEN = os.environ.get("NOTIFY_OPEN", "1") == "1"
 NOTIFY_INTERVAL = max(10, int(os.environ.get("NOTIFY_INTERVAL", "20")))
 NOTIFY_STATE = pathlib.Path(os.environ.get("NOTIFY_STATE", "/freqtrade/user_data/state/notify_state.json"))
 WA_URL = os.environ.get("WA_URL", "http://127.0.0.1:8090").rstrip("/")
-WA_LOCAL = os.environ.get("WA_LOCAL", "1") != "0"
+WA_LOCAL = os.environ.get("WA_LOCAL", "0") != "0"
 
 
 def _channels() -> list[str]:

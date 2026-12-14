@@ -4,15 +4,6 @@
 # "reconectando" até a API do bot responder.
 set -eu
 
-if [ "${WA_LOCAL:-1}" != "0" ]; then
-  echo "[entrypoint] iniciando whatsapp (8090, privado) ..."
-  WA_STATE_DIR="/freqtrade/user_data/state/wa" \
-  NOTIFY_PHONE="${NOTIFY_PHONE:-5554991413601}" \
-  /opt/wa/bin/python -m uvicorn --app-dir /freqtrade/whatsapp whatsappd:app \
-    --host 127.0.0.1 --port 8090 --log-level warning --no-access-log &
-  WA_PID=$!
-fi
-
 echo "[entrypoint] iniciando dashboard na porta 8000 ..."
 # --app-dir em vez de cd: o freqtrade precisa rodar com cwd=/freqtrade para achar user_data
 DASH_WEB_DIR=/freqtrade/dashboard/web \
@@ -33,7 +24,6 @@ cleanup() {
   echo "[entrypoint] encerrando ..."
   kill -TERM "$FT_PID" 2>/dev/null || true
   kill -TERM "$WEB_PID" 2>/dev/null || true
-  [ -n "${WA_PID:-}" ] && kill -TERM "$WA_PID" 2>/dev/null || true
   wait 2>/dev/null || true
   exit 0
 }
