@@ -227,6 +227,7 @@ function EquityChart({ points }) {
 
 function Sparkline({ points }) {
   if (!points || points.length < 2) return <div className="spark-empty" />;
+  if (points.every((p) => p.cum === 0)) return <div className="spark-empty">sem histórico ainda</div>;
   const w = 200;
   const h = 44;
   const vals = points.map((p) => p.cum);
