@@ -632,11 +632,13 @@ async def notify_run() -> dict[str, Any]:
     """Executa um ciclo do notificador na hora (diagnóstico)."""
     st = _notify_load()
     seen = {int(x) for x in st.get("seen", [])}
-    data = await ft_get("/api/v1/trades", {"limit": 200})
-    trades = _as_list(data, "trades")
-    open_ids = [(_tid(t), t.get("pair")) for t in trades if t.get("is_open")]
-    fresh = [t for t in trades if t.get("is_open") and _tid(t) and _tid(t) not in seen]
-    closed = [t for t in trades if not t.get("is_open") and _tid(t) and _tid(t) not in seen]
+    open_payload = await ft_get("/api/v1/status")
+    closed_payload = await ft_get("/api/v1/trades", {"limit": 200})
+    open_trades = _as_list(open_payload, "trades")
+    trades = _as_list(closed_payload, "trades")
+    open_ids = [(_tid(t), t.get("pair")) for t in open_trades]
+    fresh = [t for t in open_trades if _tid(t) and _tid(t) not in seen]
+    closed = [t for t in trades if _tid(t) and _tid(t) not in seen]
     sent: list[dict[str, Any]] = []
     if _channels() and (fresh or closed):
         for t in closed:
@@ -681,6 +683,16 @@ async def tg_status() -> dict[str, Any]:
 async def notify_test() -> dict[str, Any]:
     stamp = datetime.now(timezone.utc).strftime("%d/%m %H:%M UTC")
     return {"results": await notify(f"Teste do trade ops - {stamp}")}
+
+
+def _minutes_since(ts: Any) -> float | None:
+    try:
+        when = datetime.fromisoformat(str(ts).replace("Z", "+00:00").replace(" ", "T"))
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        return (datetime.now(timezone.utc) - when).total_seconds() / 60
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _tid(t: dict[str, Any]) -> int:
@@ -885,9 +897,13 @@ async def _notify_loop() -> None:
     seen: set[int] = {int(x) for x in state.get("seen", [])}
     if not state.get("bootstrapped"):
         try:
-            data = await ft_get("/api/v1/trades", {"limit": 200})
-            for t in _as_list(data, "trades"):
-                if not t.get("is_open") and _tid(t):
+            closed_payload = await ft_get("/api/v1/trades", {"limit": 200})
+            for t in _as_list(closed_payload, "trades"):
+                if _tid(t):
+                    seen.add(_tid(t))
+            open_payload = await ft_get("/api/v1/status")
+            for t in _as_list(open_payload, "trades"):
+                if _tid(t):
                     seen.add(_tid(t))
             state = {"seen": sorted(seen), "bootstrapped": True, "last_sent": None, "last_error": None}
             _notify_save(state)
@@ -904,10 +920,18 @@ async def _notify_loop() -> None:
         if not _channels():
             continue
         try:
-            data = await ft_get("/api/v1/trades", {"limit": 200})
-            trades = _as_list(data, "trades")
-            fresh = [t for t in trades if t.get("is_open") and _tid(t) and _tid(t) not in seen]
-            closed = [t for t in trades if not t.get("is_open") and _tid(t) and _tid(t) not in seen]
+            open_payload = await ft_get("/api/v1/status")
+            closed_payload = await ft_get("/api/v1/trades", {"limit": 200})
+            open_trades = _as_list(open_payload, "trades")
+            trades = _as_list(closed_payload, "trades")
+            fresh = [
+                t
+                for t in open_trades
+                if _tid(t)
+                and _tid(t) not in seen
+                and (_minutes_since(t.get("open_date")) or 999) <= 10
+            ]
+            closed = [t for t in trades if _tid(t) and _tid(t) not in seen]
             if not fresh and not closed:
                 continue
             equity = 0.0
