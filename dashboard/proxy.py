@@ -437,6 +437,32 @@ WA_URL = os.environ.get("WA_URL", "http://127.0.0.1:8090").rstrip("/")
 WA_LOCAL = os.environ.get("WA_LOCAL", "0") != "0"
 
 
+def _tg_chat() -> str:
+    """chat_id fixo (env) ou o descoberto no primeiro /start do usuário."""
+    if TG_CHAT:
+        return TG_CHAT
+    return str(_notify_load().get("telegram_chat") or "")
+
+
+async def _tg_discover() -> str:
+    """Lê getUpdates e guarda o chat_id de quem falou com o bot."""
+    if not TG_TOKEN:
+        return ""
+    async with httpx.AsyncClient(timeout=20) as c:
+        r = await c.get(f"https://api.telegram.org/bot{TG_TOKEN}/getUpdates")
+    chat_id = ""
+    for upd in (r.json().get("result") or []):
+        msg = upd.get("message") or upd.get("edited_message") or {}
+        chat = msg.get("chat") or {}
+        if chat.get("id"):
+            chat_id = str(chat["id"])
+    if chat_id:
+        st = _notify_load()
+        st["telegram_chat"] = chat_id
+        _notify_save(st)
+    return chat_id
+
+
 def _channels() -> list[str]:
     out = []
     if CALLMEBOT_KEY:
@@ -445,7 +471,7 @@ def _channels() -> list[str]:
         out.append("whatsapp_local")
     if TWILIO_SID and TWILIO_TOKEN and TWILIO_FROM:
         out.append("twilio")
-    if TG_TOKEN and TG_CHAT:
+    if TG_TOKEN:
         out.append("telegram")
     return out
 
@@ -480,9 +506,18 @@ async def _send_twilio(text: str) -> dict[str, Any]:
 
 
 async def _send_telegram(text: str) -> dict[str, Any]:
+    if not TG_TOKEN:
+        return {"channel": "telegram", "ok": False, "detail": "TELEGRAM_TOKEN não configurado"}
+    chat = _tg_chat() or await _tg_discover()
+    if not chat:
+        return {
+            "channel": "telegram",
+            "ok": False,
+            "detail": "sem chat_id: abra o bot no Telegram e envie /start",
+        }
     url = f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage"
     async with httpx.AsyncClient(timeout=25) as c:
-        r = await c.post(url, json={"chat_id": TG_CHAT, "text": text, "disable_web_page_preview": True})
+        r = await c.post(url, json={"chat_id": chat, "text": text, "disable_web_page_preview": True})
     return {"channel": "telegram", "ok": r.status_code < 300, "status": r.status_code, "detail": r.text[:200]}
 
 
@@ -575,6 +610,27 @@ async def wa_send(body: WaSendBody) -> dict[str, Any]:
     if r.status_code >= 400:
         raise HTTPException(r.status_code, r.text[:300])
     return r.json()
+
+
+@app.post("/api/telegram/discover", dependencies=[Depends(require_session)])
+async def tg_discover() -> dict[str, Any]:
+    chat = await _tg_discover()
+    if not chat:
+        return {"ok": False, "detail": "nenhuma mensagem encontrada: envie /start para o bot @Trade_juni_bot"}
+    return {"ok": True, "chat_id": chat}
+
+
+@app.get("/api/telegram/status", dependencies=[Depends(require_session)])
+async def tg_status() -> dict[str, Any]:
+    chat = _tg_chat()
+    out: dict[str, Any] = {"token": bool(TG_TOKEN), "chat_id": chat}
+    if TG_TOKEN:
+        async with httpx.AsyncClient(timeout=15) as c:
+            r = await c.get(f"https://api.telegram.org/bot{TG_TOKEN}/getMe")
+        j = r.json()
+        out["bot"] = (j.get("result") or {}).get("username")
+        out["valid"] = bool(j.get("ok"))
+    return out
 
 
 @app.post("/api/notify/test", dependencies=[Depends(require_session)])
