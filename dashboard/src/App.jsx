@@ -355,21 +355,21 @@ function OpenPositions({ trades, onExit, busyId, bot }) {
         <tbody>
           {trades.map((t) => (
             <tr key={t.id}>
-              <td>
+              <td data-label="par">
                 <div className="pair">
                   <span className={`side ${t.is_short ? "short" : "long"}`}>{t.is_short ? "short" : "long"}</span>
                   <strong>{t.pair}</strong>
                   {t.enter_tag && <span className="tag">{t.enter_tag}</span>}
                 </div>
               </td>
-              <td className="right mono">${num(t.open_rate, 4)}</td>
-              <td className="right mono">${num(t.current_rate, 4)}</td>
-              <td className="right mono">{usd(t.stake)}</td>
-              <td className={`right mono ${sign(t.profit_abs)}`}>
+              <td className="right mono" data-label="entrada">${num(t.open_rate, 4)}</td>
+              <td className="right mono" data-label="atual">${num(t.current_rate, 4)}</td>
+              <td className="right mono" data-label="stake">{usd(t.stake)}</td>
+              <td className={`right mono ${sign(t.profit_abs)}`} data-label="resultado">
                 {pct(t.profit_pct)} <span className="muted">({usd(t.profit_abs)})</span>
               </td>
-              <td className="right muted">{ago(t.open_date)}</td>
-              <td className="right">
+              <td className="right muted" data-label="tempo">{ago(t.open_date)}</td>
+              <td className="right" data-label="">
                 <button
                   className="btn btn-ghost btn-sm"
                   onClick={() => onExit(t.id)}
@@ -418,18 +418,18 @@ function OpenOrders({ orders }) {
                 <strong>{o.pair}</strong>
                 <span className="tag ml">#{o.trade_id}</span>
               </td>
-              <td>
+              <td data-label="lado">
                 <span className={`side ${o.side === "sell" ? "short" : "long"}`}>{o.side}</span>
               </td>
-              <td className="muted">{o.type}</td>
-              <td className="right mono">${num(o.price, 4)}</td>
-              <td className="right mono">{num(o.amount, 6)}</td>
-              <td className="right mono">
+              <td className="muted" data-label="tipo">{o.type}</td>
+              <td className="right mono" data-label="preço">${num(o.price, 4)}</td>
+              <td className="right mono" data-label="quantidade">{num(o.amount, 6)}</td>
+              <td className="right mono" data-label="preenchido">
                 {num(o.filled, 6)}
                 <span className="muted"> / {num(o.amount, 6)}</span>
               </td>
-              <td className="right muted">{o.ts ? ago(new Date(o.ts).toISOString()) : "—"}</td>
-              <td>
+              <td className="right muted" data-label="idade">{o.ts ? ago(new Date(o.ts).toISOString()) : "—"}</td>
+              <td data-label="status">
                 <span className="pill pill-warn">{o.status}</span>
               </td>
             </tr>
@@ -502,17 +502,17 @@ function ClosedTrades({ trades }) {
             <tbody>
               {rows.map((t) => (
                 <tr key={`${t.id}-${t.close_date}`}>
-                  <td>
+                  <td data-label="par">
                     <strong>{t.pair}</strong>
                   </td>
-                  <td className="muted">{dateTime(t.open_date)}</td>
-                  <td className="muted">{dateTime(t.close_date)}</td>
-                  <td className="right mono">${num(t.open_rate, 4)}</td>
-                  <td className="right mono">${num(t.close_rate, 4)}</td>
-                  <td className={`right mono ${sign(t.profit_abs)}`}>
+                  <td className="muted" data-label="aberta">{dateTime(t.open_date)}</td>
+                  <td className="muted" data-label="fechada">{dateTime(t.close_date)}</td>
+                  <td className="right mono" data-label="entrada">${num(t.open_rate, 4)}</td>
+                  <td className="right mono" data-label="saída">${num(t.close_rate, 4)}</td>
+                  <td className={`right mono ${sign(t.profit_abs)}`} data-label="resultado">
                     {usd(t.profit_abs)} <span className="muted">({pct(t.profit_pct)})</span>
                   </td>
-                  <td>
+                  <td data-label="motivo">
                     <span className="tag">{t.exit_reason || "—"}</span>
                   </td>
                 </tr>
