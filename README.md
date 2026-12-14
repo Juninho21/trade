@@ -176,6 +176,9 @@ Nunca pule do 1 para o 3.
 - Estado persistente em `user_data/state/` (volume `trade`), incluindo `dash_users.sqlite` e
   a pasta `users/`.
 
+- **Bootstrap do admin:** `DASH_ADMIN_BOOTSTRAP=email:salt:hash` (PBKDF2-SHA256, 120000 iterações)
+  criа/atualiza a conta admin no startup; remova a variável depois de aplicar.
+
 ## Segurança
 
 - `.env` está no `.gitignore`; `config.json` só tem placeholders (`CHANGE_ME_*`), que são

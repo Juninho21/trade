@@ -43,6 +43,8 @@ Project → Integrations → Git e depois `gh api -X PATCH repos/Juninho21/trade
 - `DASH_USERS_DB`: caminho do SQLite de usuários (padrão
   `/freqtrade/user_data/state/dash_users.sqlite`).
 - A imagem instala `cryptography>=42` para o Fernet das credenciais.
+- `DASH_ADMIN_BOOTSTRAP`: opcional e temporario (`email:salt:hash` PBKDF2-SHA256, 120000 iteracoes);
+  no startup cria/atualiza a conta admin com esse e-mail e senha (hash) e pode ser removido depois.
 - O volume `trade` em `/freqtrade/user_data/state` guarda o banco de usuários, configs e
   SQLite de cada bot; o admin continua no `tradesv3.live.sqlite` existente.
 

@@ -840,7 +840,49 @@ def _init_db() -> None:
         conn.close()
 
 
-_init_db()
+def _apply_admin_bootstrap() -> None:
+    """Cria/atualiza o admin a partir de DASH_ADMIN_BOOTSTRAP=email:salt:hash (hash PBKDF2)."""
+    raw = os.environ.get("DASH_ADMIN_BOOTSTRAP", "").strip()
+    if not raw:
+        return
+    parts = raw.split(":")
+    if len(parts) != 3:
+        print("[dash] DASH_ADMIN_BOOTSTRAP invalido (use email:salt:hash)", flush=True)
+        return
+    try:
+        email = _validate_email(parts[0])
+        salt = parts[1].strip()
+        ph = parts[2].strip().lower()
+        bytes.fromhex(salt)
+        int(ph, 16)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[dash] DASH_ADMIN_BOOTSTRAP invalido: {exc}", flush=True)
+        return
+    admin = _q("SELECT * FROM users WHERE role = 'admin' ORDER BY id LIMIT 1", fetch="one")
+    existing = _user_by_email(email)
+    if existing:
+        _q(
+            "UPDATE users SET salt = ?, password_hash = ?, role = 'admin' WHERE id = ?",
+            (salt, ph, existing["id"]),
+        )
+        target_id = int(existing["id"])
+        action = "atualizado"
+    elif admin and str(admin["email"]).lower() == "admin@trade.local":
+        _q(
+            "UPDATE users SET email = ?, salt = ?, password_hash = ? WHERE id = ?",
+            (email, salt, ph, admin["id"]),
+        )
+        target_id = int(admin["id"])
+        action = "migrado"
+    else:
+        new_id = _q(
+            "INSERT INTO users(email, salt, password_hash, role, created_at) VALUES(?,?,?,?,?)",
+            (email, salt, ph, "admin", _iso()),
+        )
+        target_id = int(new_id)
+        action = "criado"
+    _q("DELETE FROM password_resets WHERE user_id = ?", (target_id,))
+    print(f"[dash] admin via bootstrap {action}: {email}", flush=True)
 
 
 def _public_user(user: Any) -> dict[str, Any]:
@@ -2433,6 +2475,8 @@ async def _tg_command_loop() -> None:
 
 @app.on_event("startup")
 async def _start_notifier() -> None:
+    _init_db()
+    _apply_admin_bootstrap()
     await bot_manager.start()
     asyncio.create_task(_notify_loop())
     asyncio.create_task(_tg_command_loop())
