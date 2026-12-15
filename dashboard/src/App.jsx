@@ -709,6 +709,7 @@ function AccountModal({ open, onClose, onUpdated, push }) {
   const [key, setKey] = useState("");
   const [secret, setSecret] = useState("");
   const [dryRun, setDryRun] = useState(true);
+  const [stake, setStake] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -716,6 +717,7 @@ function AccountModal({ open, onClose, onUpdated, push }) {
     if (!open) return;
     setKey("");
     setSecret("");
+    setStake("");
     setError("");
     setBusy(false);
     api
@@ -723,6 +725,7 @@ function AccountModal({ open, onClose, onUpdated, push }) {
       .then((res) => {
         setAccount(res);
         setDryRun(Boolean(res.user?.dry_run));
+        setStake(res.user?.stake_amount ? String(res.user.stake_amount) : "");
       })
       .catch((err) => setError(err.message || "não consegui carregar a conta"));
   }, [open]);
@@ -734,7 +737,13 @@ function AccountModal({ open, onClose, onUpdated, push }) {
     setBusy(true);
     setError("");
     try {
-      const payload = { dry_run: dryRun };
+      const stakeNum = stake.trim() === "" ? 0 : Number(stake.replace(",", "."));
+      if (!Number.isFinite(stakeNum) || stakeNum < 0 || (stakeNum > 0 && stakeNum < 1)) {
+        setError("valor por operação inválido (deixe vazio para automático ou informe a partir de 1 USDT)");
+        setBusy(false);
+        return;
+      }
+      const payload = { dry_run: dryRun, stake_amount: stakeNum };
       if (key.trim()) payload.binance_key = key.trim();
       if (secret.trim()) payload.binance_secret = secret.trim();
       const res = await api.saveCredentials(payload);
@@ -765,7 +774,7 @@ function AccountModal({ open, onClose, onUpdated, push }) {
         role="dialog"
         aria-modal="true"
       >
-        <h3>Credenciais da API Binance</h3>
+        <h3>Conta Binance e operação</h3>
         <p>
           Cada usuário opera com a própria conta. A chave fica criptografada no servidor e o bot
           usa somente Spot, sem alavancagem.
@@ -796,6 +805,21 @@ function AccountModal({ open, onClose, onUpdated, push }) {
             autoComplete="off"
             placeholder="cole o secret da API"
           />
+          <label htmlFor="stake-amount">Valor por operação (USDT / dólar)</label>
+          <input
+            id="stake-amount"
+            type="number"
+            min="0"
+            step="1"
+            inputMode="decimal"
+            value={stake}
+            onChange={(e) => setStake(e.target.value)}
+            placeholder="vazio = automático (divide o saldo)"
+          />
+          <p className="login-hint">
+            Valor em USDT que o bot usa em cada entrada. Deixe vazio ou 0 para dividir o saldo
+            disponível automaticamente. Ao salvar, o bot é reiniciado para aplicar.
+          </p>
           <label className="check-row" htmlFor="api-dry">
             <input
               id="api-dry"
@@ -1515,10 +1539,10 @@ function DashboardApp() {
           <button
             className="btn btn-ghost btn-sm"
             onClick={() => setAccountOpen(true)}
-            title="credenciais da API Binance"
+            title="credenciais da Binance e valor por operação"
             type="button"
           >
-            API Binance
+            Conta / API
           </button>
           {currentUser?.role === "admin" && (
             <button

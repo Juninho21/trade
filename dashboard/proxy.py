@@ -416,6 +416,8 @@ class MultiBotManager:
         tf = user["timeframe"] if user["timeframe"] in ALLOWED_TIMEFRAMES else "15m"
         cfg["timeframe"] = tf
         cfg["dry_run"] = bool(user["dry_run"])
+        stake = _num(user["stake_amount"])
+        cfg["stake_amount"] = round(stake, 2) if stake > 0 else "unlimited"
         if uid == 1 and cfg.get("db_url"):
             pass  # admin preserva o SQLite existente (histórico/posições)
         else:
@@ -462,9 +464,11 @@ class MultiBotManager:
                 await asyncio.sleep(10)
                 continue
             port = self.port_for(uid)
+            stake_cfg = _num(user["stake_amount"])
             print(
                 f"[bot u{uid}] iniciando freqtrade estrategia={strategy} timeframe={tf} "
-                f"porta={port} dry_run={bool(user['dry_run'])}",
+                f"porta={port} dry_run={bool(user['dry_run'])} "
+                f"stake={f'{stake_cfg:.2f}' if stake_cfg > 0 else 'unlimited'}",
                 flush=True,
             )
             env = {k: v for k, v in os.environ.items() if not k.startswith("FREQTRADE__")}
@@ -733,7 +737,8 @@ def _init_db() -> None:
                 dry_run INTEGER NOT NULL DEFAULT 1,
                 binance_key TEXT NOT NULL DEFAULT '',
                 binance_secret TEXT NOT NULL DEFAULT '',
-                bot_enabled INTEGER NOT NULL DEFAULT 1
+                bot_enabled INTEGER NOT NULL DEFAULT 1,
+                stake_amount REAL NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS password_resets (
                 token_hash TEXT PRIMARY KEY,
@@ -752,6 +757,7 @@ def _init_db() -> None:
             "binance_key": "TEXT NOT NULL DEFAULT ''",
             "binance_secret": "TEXT NOT NULL DEFAULT ''",
             "bot_enabled": "INTEGER NOT NULL DEFAULT 1",
+            "stake_amount": "REAL NOT NULL DEFAULT 0",
         }
         for col, ddl in extra_cols.items():
             if col not in existing_cols:
@@ -917,6 +923,7 @@ def _public_user(user: Any) -> dict[str, Any]:
         "strategy": user["strategy"],
         "timeframe": user["timeframe"],
         "dry_run": bool(user["dry_run"]),
+        "stake_amount": _num(user["stake_amount"]),
         "has_binance_key": bool(user["binance_key"]),
         "has_binance_secret": bool(user["binance_secret"]),
         "bot_enabled": bool(user["bot_enabled"]),
@@ -1222,6 +1229,7 @@ class CredentialsBody(BaseModel):
     binance_key: str | None = None
     binance_secret: str | None = None
     dry_run: bool | None = None
+    stake_amount: float | None = None
 
 
 @app.post("/api/account/credentials")
@@ -1241,14 +1249,32 @@ async def save_credentials(
             status_code=400,
             detail="para operar em modo real informe API key e secret da Binance",
         )
+    stake = _num(fresh["stake_amount"])
+    if body.stake_amount is not None:
+        try:
+            stake = float(body.stake_amount)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="valor por operacao invalido")
+        if stake != stake or stake < 0 or (0 < stake < 1):
+            raise HTTPException(
+                status_code=400,
+                detail="valor por operacao invalido (use 0 para automatico ou a partir de 1 USDT)",
+            )
+        stake = round(stake, 2) if stake > 0 else 0.0
     new_key = _enc(key) if key else fresh["binance_key"]
     new_secret = _enc(secret) if secret else fresh["binance_secret"]
     _q(
-        "UPDATE users SET dry_run = ?, binance_key = ?, binance_secret = ? WHERE id = ?",
-        (1 if dry_run else 0, new_key, new_secret, fresh["id"]),
+        "UPDATE users SET dry_run = ?, binance_key = ?, binance_secret = ?, stake_amount = ? "
+        "WHERE id = ?",
+        (1 if dry_run else 0, new_key, new_secret, stake, fresh["id"]),
     )
     updated = _user_by_id(fresh["id"])
-    print(f"[dash] credenciais atualizadas por {fresh['email']} (dry_run={dry_run})", flush=True)
+    stake_label = f"{stake:.2f} USDT" if stake > 0 else "automatico (unlimited)"
+    print(
+        f"[dash] credenciais atualizadas por {fresh['email']} "
+        f"(dry_run={dry_run}, stake={stake_label})",
+        flush=True,
+    )
     if bot_manager.managed:
         cfg = await bot_manager.restart_user(int(fresh["id"]), timeout=45)
         if not cfg:
