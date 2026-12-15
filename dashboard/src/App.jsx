@@ -24,6 +24,10 @@ import { ago, dateTime, num, pct, sign, usd } from "./format";
 
 const REFRESH_MS = 5000;
 
+function pairName(p) {
+  return String(p || "").replace("/USDT:USDT", "").replace("/USDT", "");
+}
+
 /* ------------------------------------------------------------------ hooks */
 function useSummary(enabled) {
   const [data, setData] = useState(null);
@@ -830,8 +834,9 @@ function AccountModal({ open, onClose, onUpdated, push }) {
             <span>Modo dry-run (simulado, sem ordens reais)</span>
           </label>
           <p className="login-hint">
-            Use API key somente Spot, sem permissão de saque, com IP whitelist. Ao salvar, o seu
-            bot é reiniciado para aplicar as credenciais.
+            Use API key somente Spot, sem permissão de saque, com IP whitelist. Para operar no
+            mercado TradFi (futures), a mesma API key precisa ter o mercado Futures habilitado na
+            Binance. Ao salvar, o seu bot é reiniciado para aplicar as credenciais.
           </p>
           {error && (
             <p className="login-error">
@@ -1274,7 +1279,15 @@ function DashboardApp() {
   const [pair, setPair] = useState("");
   const [switching, setSwitching] = useState(null);
   const [switchingTf, setSwitchingTf] = useState(null);
-  const [strategies, setStrategies] = useState({ active: null, timeframe: null, timeframes: [], managed: false, profiles: [] });
+  const [strategies, setStrategies] = useState({
+    active: null,
+    timeframe: null,
+    market: "spot",
+    timeframes: [],
+    managed: false,
+    profiles: [],
+  });
+  const [switchingMarket, setSwitchingMarket] = useState(null);
   const [regime, setRegime] = useState(null);
   const { items, push, dismiss } = useToasts();
   const { data, error, reload } = useSummary(authed);
@@ -1328,9 +1341,10 @@ function DashboardApp() {
     }
     let alive = true;
     const tf = strategies.regime_timeframe || "1h";
+    const market = strategies.market || "spot";
     const load = async () => {
       try {
-        const res = await api.regime(tf);
+        const res = await api.regime(tf, market);
         if (alive) setRegime(res);
       } catch {
         /* mantém o último estado conhecido */
@@ -1342,7 +1356,7 @@ function DashboardApp() {
       alive = false;
       clearInterval(id);
     };
-  }, [authed, strategies.active, strategies.regime_timeframe]);
+  }, [authed, strategies.active, strategies.regime_timeframe, strategies.market]);
 
   async function changeStrategy(profile) {
     setSwitching(profile.id);
@@ -1377,6 +1391,31 @@ function DashboardApp() {
       push("err", `trocar intervalo: ${err.message}`);
     } finally {
       setSwitchingTf(null);
+    }
+  }
+
+  async function changeMarket(nextMarket) {
+    setSwitchingMarket(nextMarket);
+    try {
+      const res = await api.switchMarket(nextMarket);
+      if (res.changed) {
+        setRegime(null);
+        try {
+          const fresh = await api.strategies();
+          setStrategies(fresh);
+        } catch {
+          /* o próximo ciclo de 15s recarrega */
+        }
+        setCurrentUser((prev) => (prev ? { ...prev, market: nextMarket } : prev));
+        push("ok", res.message || `mercado ${nextMarket} ativo — bot reiniciado`);
+        setTimeout(reload, 2000);
+      } else {
+        push("ok", res.message || "esse mercado já está ativo");
+      }
+    } catch (err) {
+      push("err", `trocar mercado: ${err.message}`);
+    } finally {
+      setSwitchingMarket(null);
     }
   }
 
@@ -1485,6 +1524,10 @@ function DashboardApp() {
   const timeframes = strategies.timeframes || ["1m", "5m", "15m", "30m", "1h", "4h", "1d"];
   const profiles = strategies.profiles || [];
   const activeProfile = profiles.find((p) => p.id === activeStrategy);
+  const market = strategies.market || currentUser?.market || "spot";
+  const isTradFi = market === "tradfi";
+  const regimeAsset = strategies.regime_asset || (isTradFi ? "SPY" : "BTC");
+  const marketBusy = Boolean(busy) || Boolean(switching) || Boolean(switchingTf) || Boolean(switchingMarket);
   const state = bot.state_hint || (open.length ? "running" : "—");
   const live = bot.dry_run === false;
   const botState = String(state || "").toLowerCase();
@@ -1514,6 +1557,7 @@ function DashboardApp() {
 
         <div className="chips">
           <Pill tone={live ? "danger" : "info"}>{live ? "conta real" : "dry-run"}</Pill>
+          {isTradFi && <Pill tone="info">TradFi futures</Pill>}
           <Pill tone={state === "running" ? "ok" : "warn"}>{state}</Pill>
           <Pill tone="neutral">{bot.timeframe || "—"}</Pill>
           <Pill tone="neutral">{usd(bot.stake_amount ?? 0, 0)}/trade</Pill>
@@ -1635,7 +1679,9 @@ function DashboardApp() {
             <div>
               <h2>Estratégias</h2>
               <p className="muted small">
-                escolha o perfil do trader — o bot reinicia com a estratégia escolhida (spot, somente compra, sem alavancagem)
+                {isTradFi
+                  ? "escolha o perfil do trader — o bot reinicia no mercado TradFi (perpétuos da Binance em USDT, somente compra, 1x, sem short)"
+                  : "escolha o perfil do trader — o bot reinicia com a estratégia escolhida (spot, somente compra, sem alavancagem)"}
               </p>
             </div>
             <div className="head-right">
@@ -1646,6 +1692,44 @@ function DashboardApp() {
               )}
               {switching && <span className="pill pill-warn">trocando estratégia…</span>}
             </div>
+          </div>
+          <div className="timeframe-bar">
+            <span className="timeframe-label">Mercado</span>
+            <div className="seg timeframe-seg" role="group" aria-label="mercado">
+              <button
+                type="button"
+                className={!isTradFi ? "seg-on" : ""}
+                disabled={marketBusy}
+                onClick={() =>
+                  isTradFi &&
+                  setConfirm({
+                    title: "Voltar para Cripto (spot)?",
+                    body: "O bot será reiniciado no mercado spot da Binance com as estratégias de cripto (somente compra, sem alavancagem). O histórico TradFi fica guardado em banco separado e as posições abertas do mercado atual continuam na exchange.",
+                    label: "ativar spot",
+                    action: () => changeMarket("spot"),
+                  })
+                }
+              >
+                Cripto (spot)
+              </button>
+              <button
+                type="button"
+                className={isTradFi ? "seg-on" : ""}
+                disabled={marketBusy}
+                onClick={() =>
+                  !isTradFi &&
+                  setConfirm({
+                    title: "Ativar TradFi (futures)?",
+                    body: "O bot será reiniciado no mercado Futures da Binance operando os perpétuos TradFi em USDT (XAU ouro, XAG prata, TSLA, NVDA, AAPL, META, GOOGL, SPY, QQQ), somente compra, alavancagem 1x, sem short. A API key da Binance precisa estar com o mercado Futures habilitado. O histórico TradFi fica em banco separado do spot.",
+                    label: "ativar TradFi",
+                    action: () => changeMarket("tradfi"),
+                  })
+                }
+              >
+                TradFi (futures)
+              </button>
+            </div>
+            {switchingMarket && <span className="pill pill-warn">trocando mercado…</span>}
           </div>
           <div className="timeframe-bar">
             <span className="timeframe-label">Intervalo das operações</span>
@@ -1662,7 +1746,11 @@ function DashboardApp() {
                       title: `Trocar intervalo para ${tf}?`,
                       body: `O bot será reiniciado com a estratégia ${
                         activeProfile?.label || activeStrategy || "atual"
-                      } operando em ${tf}, somente spot e somente compra. O comportamento muda conforme o intervalo; os backtests dos cartões são do intervalo padrão de cada perfil.`,
+                      } operando em ${tf}, ${
+                        isTradFi
+                          ? "perpétuos TradFi (USDT), somente compra, 1x, sem short"
+                          : "somente spot e somente compra"
+                      }. O comportamento muda conforme o intervalo; os backtests dos cartões são do intervalo padrão de cada perfil.`,
                       label: "trocar intervalo",
                       action: () => changeTimeframe(tf),
                     })
@@ -1675,18 +1763,22 @@ function DashboardApp() {
             {switchingTf && <span className="pill pill-warn">reiniciando em {switchingTf}…</span>}
           </div>
           {regime && (
-            <div className={`regime-note ${regime.risk_on ? "on" : "off"}`}>
+            <div className={`regime-note ${isTradFi ? "context" : regime.risk_on ? "on" : "off"}`}>
               <strong>
-                {regime.risk_on
-                  ? "Filtro de regime do BTC ligado"
-                  : "Filtro de regime do BTC desligado"}
+                {isTradFi
+                  ? `Referência de mercado: ${regimeAsset} ${regime.risk_on ? "em alta" : "em baixa"}`
+                  : regime.risk_on
+                  ? `Filtro de regime do ${regimeAsset} ligado`
+                  : `Filtro de regime do ${regimeAsset} desligado`}
               </strong>
               <span>
-                BTC {regime.timeframe} · {usd(regime.close, 2)} · EMA200 {usd(regime.ema200, 2)} ·
+                {regimeAsset} {regime.timeframe} · {usd(regime.close, 2)} · EMA200 {usd(regime.ema200, 2)} ·
                 RSI {regime.rsi}
               </span>
               <span>
-                {regime.risk_on
+                {isTradFi
+                  ? "A estratégia TradFi usa a tendência de cada ativo (EMA50/EMA200) e não depende deste filtro; o SPY é só contexto do mercado."
+                  : regime.risk_on
                   ? "O bot pode abrir entradas quando o sinal da estratégia aparecer."
                   : "Sem regime de alta do BTC, a estratégia fica em USDT e não abre ordens — é o filtro de proteção contra bear market."}
               </span>
@@ -1714,7 +1806,9 @@ function DashboardApp() {
                       !isActive &&
                       setConfirm({
                         title: `Trocar para ${p.label}?`,
-                        body: `O bot será reiniciado com a estratégia ${p.label} (${p.timeframe}, spot, somente compra). Posições abertas continuam abertas e passam a ser gerenciadas pelas regras da nova estratégia.`,
+                        body: `O bot será reiniciado com a estratégia ${p.label} (${p.timeframe}, ${
+                          isTradFi ? "perpétuos TradFi, 1x, somente compra" : "spot, somente compra"
+                        }). Posições abertas continuam abertas e passam a ser gerenciadas pelas regras da nova estratégia.`,
                         label: "trocar estratégia",
                         action: () => changeStrategy(p),
                       })
@@ -1759,8 +1853,8 @@ function DashboardApp() {
           )}
           <p className="muted small strategies-note">
             Nenhuma estratégia garante lucro. Backtests com taxa de 0,1% por lado em dados
-            históricos; resultados passados não garantem retorno futuro. Todas operam somente spot
-            e somente compra.
+            históricos; resultados passados não garantem retorno futuro. Todas operam somente
+            compra; no modo TradFi usam perpétuos da Binance com alavancagem 1x (sem short).
           </p>
         </section>
 
@@ -1781,7 +1875,7 @@ function DashboardApp() {
                   onClick={() => setChartPair(p)}
                 >
                   {openByPair[p] && <span className="dot" />}
-                  {p.replace("/USDT", "")}
+                  {pairName(p)}
                 </button>
               ))}
             </div>
@@ -1885,7 +1979,7 @@ function DashboardApp() {
               <option value="">entrada manual…</option>
               {(bot.pairs || []).map((p) => (
                 <option key={p} value={p}>
-                  {p}
+                  {pairName(p)}
                 </option>
               ))}
             </select>
@@ -1901,7 +1995,7 @@ function DashboardApp() {
           <dl className="facts">
             <div>
               <dt>pares</dt>
-              <dd>{(bot.pairs || []).join(" · ") || "—"}</dd>
+              <dd>{(bot.pairs || []).map(pairName).join(" · ") || "—"}</dd>
             </div>
             <div>
               <dt>stoploss</dt>

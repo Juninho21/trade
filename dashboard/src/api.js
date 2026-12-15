@@ -83,7 +83,14 @@ export const api = {
     }),
   summary: () => request("/api/summary"),
   strategies: () => request("/api/strategies"),
-  regime: (tf = "1h") => request(`/api/regime?tf=${encodeURIComponent(tf)}`),
+  regime: (tf = "1h", market = "spot") =>
+    request(`/api/regime?tf=${encodeURIComponent(tf)}&market=${encodeURIComponent(market)}`),
+  switchMarket: (market) =>
+    request("/api/market/switch", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ market }),
+    }),
   switchStrategy: (strategy) =>
     request("/api/strategy/switch", {
       method: "POST",

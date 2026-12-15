@@ -94,7 +94,24 @@ STRATEGY_FILE = pathlib.Path(
     os.environ.get("STRATEGY_FILE", "/freqtrade/user_data/state/active_strategy.txt")
 )
 
-# Perfis de trader disponíveis no painel. Todos são spot, somente compra.
+# Perfis de trader disponíveis no painel.
+# market "spot" = cripto spot (Binance, somente compra); "tradfi" = perpétuos
+# TradFi da Binance no mercado Futures (USDT, somente compra, 1x, sem short).
+MARKET_SPOT = "spot"
+MARKET_TRADFI = "tradfi"
+ALLOWED_MARKETS = [MARKET_SPOT, MARKET_TRADFI]
+TRADFI_STRATEGY = "TradFiTrader"
+TRADFI_PAIRS = [
+    "XAU/USDT:USDT",
+    "XAG/USDT:USDT",
+    "TSLA/USDT:USDT",
+    "NVDA/USDT:USDT",
+    "AAPL/USDT:USDT",
+    "META/USDT:USDT",
+    "GOOGL/USDT:USDT",
+    "SPY/USDT:USDT",
+    "QQQ/USDT:USDT",
+]
 STRATEGY_PROFILES = [
     {
         "id": "Scalper",
@@ -168,8 +185,41 @@ STRATEGY_PROFILES = [
         "risk": "moderado",
         "backtest": {"period": "2024–2026", "trades": 628, "winrate": 31.8, "return_pct": 42.85, "drawdown_pct": 27.50},
     },
+    {
+        "id": TRADFI_STRATEGY,
+        "market": MARKET_TRADFI,
+        "regime_timeframe": "4h",
+        "label": "TradFi — Ouro, ações e ETFs",
+        "timeframe": "1h",
+        "horizon": "Horas a dias",
+        "description": "Opera os perpétuos TradFi da Binance (ouro, prata, ações e ETFs dos EUA) comprando correções em tendência de alta de cada ativo; o SPY em 4h é mostrado como referência de mercado.",
+        "characteristics": "Futures USDT (perpétuos TradFi), somente compra, alavancagem 1x, sem short; sem filtro externo — só entra se o próprio ativo estiver acima da EMA200 em tendência de alta.",
+        "best_for": "Quem quer exposição a ouro, ações e ETFs dos EUA no mesmo bot, 24/7.",
+        "risk": "moderado",
+        "backtest": {"period": "2026", "trades": 107, "winrate": 60.7, "return_pct": -0.20, "drawdown_pct": 5.64},
+    },
 ]
 STRATEGY_MAP = {p["id"]: p for p in STRATEGY_PROFILES}
+
+
+def _strategy_market(strategy_id: str) -> str:
+    return STRATEGY_MAP.get(strategy_id, {}).get("market", MARKET_SPOT)
+
+
+def _user_market(user: Any) -> str:
+    try:
+        m = user["market"]
+    except (KeyError, IndexError, TypeError):
+        m = MARKET_SPOT
+    return m if m in ALLOWED_MARKETS else MARKET_SPOT
+
+
+def _default_strategy_for(market: str) -> str:
+    if market == MARKET_TRADFI:
+        return TRADFI_STRATEGY
+    if DEFAULT_STRATEGY in STRATEGY_MAP and _strategy_market(DEFAULT_STRATEGY) == MARKET_SPOT:
+        return DEFAULT_STRATEGY
+    return "DayTrader"
 DEFAULT_STRATEGY = os.environ.get("DEFAULT_STRATEGY", "DayTrader")
 
 
@@ -414,16 +464,31 @@ class MultiBotManager:
         d = self.dir_for(uid)
         d.mkdir(parents=True, exist_ok=True)
         tf = user["timeframe"] if user["timeframe"] in ALLOWED_TIMEFRAMES else "15m"
+        market = _user_market(user)
         cfg["timeframe"] = tf
         cfg["dry_run"] = bool(user["dry_run"])
         stake = _num(user["stake_amount"])
         cfg["stake_amount"] = round(stake, 2) if stake > 0 else "unlimited"
-        if uid == 1 and cfg.get("db_url"):
+        exchange = cfg.setdefault("exchange", {})
+        if market == MARKET_TRADFI:
+            # Perpétuos TradFi da Binance: Futures USDⓈ-M, margem isolada, USDT.
+            cfg["trading_mode"] = "futures"
+            cfg["margin_mode"] = "isolated"
+            exchange["pair_whitelist"] = list(TRADFI_PAIRS)
+            exchange["pair_blacklist"] = []
+            cfg["pairlists"] = [{"method": "StaticPairList"}]
+        else:
+            cfg["trading_mode"] = "spot"
+            cfg["margin_mode"] = ""
+            exchange["pair_whitelist"] = list(
+                exchange.get("pair_whitelist") or base.get("exchange", {}).get("pair_whitelist") or []
+            )
+        if uid == 1 and cfg.get("db_url") and market == MARKET_SPOT:
             pass  # admin preserva o SQLite existente (histórico/posições)
         else:
-            cfg["db_url"] = f"sqlite:///{d}/tradesv3.sqlite"
+            db_name = "tradesv3.sqlite" if market == MARKET_SPOT else "tradesv3.tradfi.sqlite"
+            cfg["db_url"] = f"sqlite:///{d}/{db_name}"
         cfg["logfile"] = str(d / "freqtrade.log")
-        exchange = cfg.setdefault("exchange", {})
         exchange["key"] = _dec(user["binance_key"])
         exchange["secret"] = _dec(user["binance_secret"])
         api = cfg.setdefault("api_server", {})
@@ -456,7 +521,10 @@ class MultiBotManager:
             user = _user_by_id(uid)
             if not user or not int(user["bot_enabled"] or 0):
                 break
-            strategy = user["strategy"] if user["strategy"] in STRATEGY_MAP else "DayTrader"
+            market = _user_market(user)
+            strategy = user["strategy"] if user["strategy"] in STRATEGY_MAP else None
+            if not strategy or _strategy_market(strategy) != market:
+                strategy = _default_strategy_for(market)
             try:
                 cfg_path, tf = self._build_config(user)
             except Exception as exc:  # noqa: BLE001
@@ -467,7 +535,7 @@ class MultiBotManager:
             stake_cfg = _num(user["stake_amount"])
             print(
                 f"[bot u{uid}] iniciando freqtrade estrategia={strategy} timeframe={tf} "
-                f"porta={port} dry_run={bool(user['dry_run'])} "
+                f"mercado={market} porta={port} dry_run={bool(user['dry_run'])} "
                 f"stake={f'{stake_cfg:.2f}' if stake_cfg > 0 else 'unlimited'}",
                 flush=True,
             )
@@ -631,6 +699,12 @@ class MultiBotManager:
         fresh = _user_by_id(uid)
         if not fresh:
             raise HTTPException(status_code=401, detail="nao autenticado")
+        market = _user_market(fresh)
+        if _strategy_market(target) != market:
+            raise HTTPException(
+                status_code=400,
+                detail="esta estrategia e de outro mercado; troque o mercado (Cripto/TradFi) primeiro",
+            )
         if target == fresh["strategy"] and target_tf == fresh["timeframe"]:
             return {
                 "ok": True,
@@ -738,7 +812,8 @@ def _init_db() -> None:
                 binance_key TEXT NOT NULL DEFAULT '',
                 binance_secret TEXT NOT NULL DEFAULT '',
                 bot_enabled INTEGER NOT NULL DEFAULT 1,
-                stake_amount REAL NOT NULL DEFAULT 0
+                stake_amount REAL NOT NULL DEFAULT 0,
+                market TEXT NOT NULL DEFAULT 'spot'
             );
             CREATE TABLE IF NOT EXISTS password_resets (
                 token_hash TEXT PRIMARY KEY,
@@ -758,6 +833,7 @@ def _init_db() -> None:
             "binance_secret": "TEXT NOT NULL DEFAULT ''",
             "bot_enabled": "INTEGER NOT NULL DEFAULT 1",
             "stake_amount": "REAL NOT NULL DEFAULT 0",
+            "market": "TEXT NOT NULL DEFAULT 'spot'",
         }
         for col, ddl in extra_cols.items():
             if col not in existing_cols:
@@ -924,6 +1000,7 @@ def _public_user(user: Any) -> dict[str, Any]:
         "timeframe": user["timeframe"],
         "dry_run": bool(user["dry_run"]),
         "stake_amount": _num(user["stake_amount"]),
+        "market": _user_market(user),
         "has_binance_key": bool(user["binance_key"]),
         "has_binance_secret": bool(user["binance_secret"]),
         "bot_enabled": bool(user["bot_enabled"]),
@@ -1541,20 +1618,25 @@ _REGIME_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 REGIME_TIMEFRAMES = {"15m", "30m", "1h", "2h", "4h", "6h", "12h", "1d"}
 
 
-async def _btc_regime(tf: str) -> dict[str, Any]:
+async def _btc_regime(tf: str, market: str = "spot") -> dict[str, Any]:
+    tradfi = market == MARKET_TRADFI
+    key = f"{market}:{tf}"
     now = time.time()
-    cached = _REGIME_CACHE.get(tf)
+    cached = _REGIME_CACHE.get(key)
     if cached and now - cached[0] < 45:
         return cached[1]
+    if tradfi:
+        url = "https://fapi.binance.com/fapi/v1/klines"
+        symbol = "SPYUSDT"
+    else:
+        url = "https://api.binance.com/api/v3/klines"
+        symbol = "BTCUSDT"
     async with httpx.AsyncClient(timeout=12) as c:
-        r = await c.get(
-            "https://api.binance.com/api/v3/klines",
-            params={"symbol": "BTCUSDT", "interval": tf, "limit": 600},
-        )
+        r = await c.get(url, params={"symbol": symbol, "interval": tf, "limit": 600})
         r.raise_for_status()
         rows = r.json()
     if len(rows) < 210:
-        raise HTTPException(status_code=502, detail="poucos candles do BTC na Binance")
+        raise HTTPException(status_code=502, detail="poucos candles na Binance")
     closed = rows[:-1]  # ignora a vela em formacao
     closes = [float(k[4]) for k in closed]
     close = closes[-1]
@@ -1597,7 +1679,9 @@ async def _btc_regime(tf: str) -> dict[str, Any]:
     r = rsi(closes)[-1]
     risk_on = close > e200 and e50 > e200 and r > 50
     payload = {
-        "symbol": "BTC/USDT",
+        "symbol": "SPY/USDT:USDT" if tradfi else "BTC/USDT",
+        "asset": "SPY" if tradfi else "BTC",
+        "market": market,
         "timeframe": tf,
         "risk_on": bool(risk_on),
         "close": round(close, 2),
@@ -1607,7 +1691,7 @@ async def _btc_regime(tf: str) -> dict[str, Any]:
         "candle_time": datetime.fromtimestamp(int(closed[-1][0]) / 1000, tz=timezone.utc).isoformat(),
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
-    _REGIME_CACHE[tf] = (now, payload)
+    _REGIME_CACHE[key] = (now, payload)
     return payload
 
 
@@ -1648,6 +1732,8 @@ async def _summary_payload() -> dict[str, Any]:
             "timeframe": cfg.get("timeframe"),
             "exchange": cfg.get("exchange"),
             "stake_currency": cfg.get("stake_currency"),
+            "trading_mode": cfg.get("trading_mode") or MARKET_SPOT,
+            "market": MARKET_TRADFI if cfg.get("trading_mode") == "futures" else MARKET_SPOT,
             "stake_amount": _stake_display(cfg, balance),
             "max_open_trades": _num(cfg.get("max_open_trades")),
             "stoploss": _num(cfg.get("stoploss")),
@@ -1728,12 +1814,15 @@ async def stream(request: Request, user: dict[str, Any] = Depends(require_sessio
 
 
 @app.get("/api/regime")
-async def regime(tf: str = "1h", user: dict[str, Any] = Depends(require_session)) -> dict[str, Any]:
+async def regime(
+    tf: str = "1h", market: str = "spot", user: dict[str, Any] = Depends(require_session)
+) -> dict[str, Any]:
     interval = (tf or "1h").strip()
     if interval not in REGIME_TIMEFRAMES:
         raise HTTPException(status_code=400, detail="intervalo invalido para regime")
+    mkt = market if market in ALLOWED_MARKETS else MARKET_SPOT
     try:
-        return {"ok": True, **await _btc_regime(interval)}
+        return {"ok": True, **await _btc_regime(interval, mkt)}
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail=f"binance indisponivel: {exc}") from exc
 
@@ -1741,6 +1830,7 @@ async def regime(tf: str = "1h", user: dict[str, Any] = Depends(require_session)
 @app.get("/api/strategies")
 async def strategies(user: dict[str, Any] = Depends(require_session)) -> dict[str, Any]:
     fresh = _user_by_id(user["id"]) or user
+    market = _user_market(fresh)
     active = fresh["strategy"]
     active_tf = fresh["timeframe"]
     try:
@@ -1749,14 +1839,20 @@ async def strategies(user: dict[str, Any] = Depends(require_session)) -> dict[st
         active_tf = cfg.get("timeframe") or active_tf
     except Exception:  # noqa: BLE001
         pass
+    if active not in STRATEGY_MAP or _strategy_market(active) != market:
+        active = _default_strategy_for(market)
     profile = STRATEGY_MAP.get(active, {})
+    profiles = [p for p in STRATEGY_PROFILES if p.get("market", MARKET_SPOT) == market]
     return {
         "active": active,
         "timeframe": active_tf,
+        "market": market,
         "timeframes": ALLOWED_TIMEFRAMES,
         "regime_timeframe": profile.get("regime_timeframe", "1h"),
+        "regime_asset": "SPY" if market == MARKET_TRADFI else "BTC",
+        "regime_enabled": market != MARKET_TRADFI,
         "managed": MANAGE_FREQTRADE,
-        "profiles": STRATEGY_PROFILES,
+        "profiles": profiles,
     }
 
 
@@ -1797,7 +1893,10 @@ async def switch_timeframe(
     if tf not in ALLOWED_TIMEFRAMES:
         raise HTTPException(status_code=400, detail="intervalo (timeframe) desconhecido")
     fresh = _user_by_id(user["id"]) or user
+    market = _user_market(fresh)
     target = fresh["strategy"]
+    if target not in STRATEGY_MAP or _strategy_market(target) != market:
+        target = _default_strategy_for(market)
     result = await bot_manager.switch_for_user(user, target, tf)
     if result.get("changed"):
         st = STRATEGY_MAP.get(target, {})
@@ -1808,6 +1907,83 @@ async def switch_timeframe(
             )
         )
     return result
+
+
+class MarketBody(BaseModel):
+    market: str
+
+
+@app.post("/api/market/switch")
+async def switch_market(
+    body: MarketBody, user: dict[str, Any] = Depends(require_session)
+) -> dict[str, Any]:
+    market = (body.market or "").strip().lower()
+    if market not in ALLOWED_MARKETS:
+        raise HTTPException(status_code=400, detail="mercado desconhecido (use spot ou tradfi)")
+    fresh = _user_by_id(user["id"])
+    if not fresh:
+        raise HTTPException(status_code=401, detail="nao autenticado")
+    uid = int(fresh["id"])
+    current = _user_market(fresh)
+    if market == current:
+        label = "TradFi (futures)" if market == MARKET_TRADFI else "Cripto (spot)"
+        return {
+            "ok": True,
+            "market": market,
+            "changed": False,
+            "restart": False,
+            "message": f"o mercado {label} ja esta ativo",
+        }
+    if market == MARKET_TRADFI and not bool(fresh["dry_run"]):
+        if not _dec(fresh["binance_key"]) or not _dec(fresh["binance_secret"]):
+            raise HTTPException(
+                status_code=400,
+                detail="para operar TradFi em modo real informe API key e secret da Binance "
+                "(com Futures habilitado na conta)",
+            )
+    strategy = _default_strategy_for(market)
+    timeframe = STRATEGY_MAP[strategy]["timeframe"]
+    _q(
+        "UPDATE users SET market = ?, strategy = ?, timeframe = ? WHERE id = ?",
+        (market, strategy, timeframe, uid),
+    )
+    label = "TradFi (futures)" if market == MARKET_TRADFI else "Cripto (spot)"
+    print(
+        f"[bot u{uid}] config: mercado={market} estrategia={strategy} timeframe={timeframe}",
+        flush=True,
+    )
+    if not bot_manager.managed:
+        return {
+            "ok": True,
+            "market": market,
+            "strategy": strategy,
+            "timeframe": timeframe,
+            "changed": True,
+            "restart": False,
+            "message": f"mercado {label} ativado; reinicie o freqtrade manualmente (modo local)",
+        }
+    cfg = await bot_manager.restart_user(uid, strategy, timeframe, timeout=120)
+    if not cfg:
+        raise HTTPException(
+            status_code=504,
+            detail="o bot nao confirmou a troca de mercado a tempo; confira os logs do container",
+        )
+    st_label = STRATEGY_MAP[strategy]["label"]
+    asyncio.create_task(
+        notify(
+            f"[trade ops] {fresh['email']}: mercado {label} - estrategia {st_label} "
+            f"({cfg.get('timeframe', timeframe)}); bot reiniciado."
+        )
+    )
+    return {
+        "ok": True,
+        "market": market,
+        "strategy": strategy,
+        "timeframe": cfg.get("timeframe", timeframe),
+        "changed": True,
+        "restart": True,
+        "message": f"bot reiniciado no mercado {label} com {st_label} em {cfg.get('timeframe', timeframe)}",
+    }
 
 
 async def _gather():
