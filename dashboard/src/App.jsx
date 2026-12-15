@@ -1527,6 +1527,7 @@ function DashboardApp() {
   const market = strategies.market || currentUser?.market || "spot";
   const isTradFi = market === "tradfi";
   const regimeAsset = strategies.regime_asset || (isTradFi ? "SPY" : "BTC");
+  const regimeEnabled = strategies.regime_enabled ?? !isTradFi;
   const marketBusy = Boolean(busy) || Boolean(switching) || Boolean(switchingTf) || Boolean(switchingMarket);
   const state = bot.state_hint || (open.length ? "running" : "—");
   const live = bot.dry_run === false;
@@ -1763,9 +1764,9 @@ function DashboardApp() {
             {switchingTf && <span className="pill pill-warn">reiniciando em {switchingTf}…</span>}
           </div>
           {regime && (
-            <div className={`regime-note ${isTradFi ? "context" : regime.risk_on ? "on" : "off"}`}>
+            <div className={`regime-note ${!regimeEnabled ? "context" : regime.risk_on ? "on" : "off"}`}>
               <strong>
-                {isTradFi
+                {!regimeEnabled
                   ? `Referência de mercado: ${regimeAsset} ${regime.risk_on ? "em alta" : "em baixa"}`
                   : regime.risk_on
                   ? `Filtro de regime do ${regimeAsset} ligado`
@@ -1776,8 +1777,8 @@ function DashboardApp() {
                 RSI {regime.rsi}
               </span>
               <span>
-                {isTradFi
-                  ? "A estratégia TradFi usa a tendência de cada ativo (EMA50/EMA200) e não depende deste filtro; o SPY é só contexto do mercado."
+                {!regimeEnabled
+                  ? `A estratégia ativa não depende deste filtro; o ${regimeAsset} é só referência de contexto do mercado.`
                   : regime.risk_on
                   ? "O bot pode abrir entradas quando o sinal da estratégia aparecer."
                   : "Sem regime de alta do BTC, a estratégia fica em USDT e não abre ordens — é o filtro de proteção contra bear market."}

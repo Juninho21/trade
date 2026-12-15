@@ -112,6 +112,14 @@ TRADFI_PAIRS = [
     "SPY/USDT:USDT",
     "QQQ/USDT:USDT",
 ]
+# Estratégias spot que operam a lista dinâmica de pares (como o bot fazia em 13/12):
+# 25 pares de maior volume em USDT, atualizada a cada 30 min, com filtros.
+DYNAMIC_PAIRLIST_STRATEGIES = {"MomentumRsi"}
+VOLUME_PAIRLIST = [
+    {"method": "VolumePairList", "number_assets": 25, "sort_key": "quoteVolume", "refresh_period": 1800},
+    {"method": "PriceFilter", "low_price_ratio": 0.01, "min_price": 0.0001, "max_price": 200000},
+    {"method": "SpreadFilter", "max_spread_ratio": 0.01},
+]
 STRATEGY_PROFILES = [
     {
         "id": "Scalper",
@@ -184,6 +192,19 @@ STRATEGY_PROFILES = [
         "best_for": "Quem quer seguir tendência sem tentar adivinhar topo/fundo.",
         "risk": "moderado",
         "backtest": {"period": "2024–2026", "trades": 628, "winrate": 31.8, "return_pct": 42.85, "drawdown_pct": 27.50},
+    },
+    {
+        "id": "MomentumRsi",
+        "regime_timeframe": "1h",
+        "uses_regime": False,
+        "label": "Momentum RSI (dia 13)",
+        "timeframe": "15m",
+        "horizon": "Minutos a horas (mesmo dia)",
+        "description": "A estratégia que o bot operava em 13/12: compra momentum (EMA21 > EMA55, preço acima da EMA21, RSI 50–68, volume e volatilidade acima do mínimo) nos 25 pares de maior volume em USDT, com lista dinâmica atualizada a cada 30 min.",
+        "characteristics": "Spot, somente compra, 15m; trailing stop (1% após 2% de lucro), stop de 4%, ROI curto e proteções StoplossGuard/MaxDrawdown/Cooldown; sai por RSI > 75 ou EMA21 cruzando abaixo da EMA55.",
+        "best_for": "Quem quer o comportamento do dia 13: mais trades por dia, pares de maior volume/liquidez e gestão por trailing/proteções.",
+        "risk": "alto",
+        "backtest": {},
     },
     {
         "id": TRADFI_STRATEGY,
@@ -469,6 +490,9 @@ class MultiBotManager:
         cfg["dry_run"] = bool(user["dry_run"])
         stake = _num(user["stake_amount"])
         cfg["stake_amount"] = round(stake, 2) if stake > 0 else "unlimited"
+        strategy = user["strategy"] if user["strategy"] in STRATEGY_MAP else None
+        if not strategy or _strategy_market(strategy) != market:
+            strategy = _default_strategy_for(market)
         exchange = cfg.setdefault("exchange", {})
         if market == MARKET_TRADFI:
             # Perpétuos TradFi da Binance: Futures USDⓈ-M, margem isolada, USDT.
@@ -480,9 +504,13 @@ class MultiBotManager:
         else:
             cfg["trading_mode"] = "spot"
             cfg["margin_mode"] = ""
-            exchange["pair_whitelist"] = list(
-                exchange.get("pair_whitelist") or base.get("exchange", {}).get("pair_whitelist") or []
-            )
+            if strategy in DYNAMIC_PAIRLIST_STRATEGIES:
+                # Igual ao bot do dia 13: top 25 pares por volume em USDT (dinâmico).
+                exchange["pair_whitelist"] = []
+                cfg["pairlists"] = [dict(p) for p in VOLUME_PAIRLIST]
+            else:
+                exchange["pair_whitelist"] = list(exchange.get("pair_whitelist") or [])
+                cfg["pairlists"] = [{"method": "StaticPairList"}]
         if uid == 1 and cfg.get("db_url") and market == MARKET_SPOT:
             pass  # admin preserva o SQLite existente (histórico/posições)
         else:
@@ -988,6 +1016,33 @@ def _sync_admin_env_keys() -> None:
             (_enc(key), _enc(secret), admin["id"]),
         )
         print("[dash] credenciais de exchange do admin sincronizadas do ambiente", flush=True)
+
+
+DAY13_MIGRATION_FILE = pathlib.Path(
+    os.environ.get("DAY13_MIGRATION_FILE")
+    or (pathlib.Path(os.environ.get("BOT_STATE_DIR", "/freqtrade/user_data/state/users")).parent / "day13_momentumrsi.done")
+)
+
+
+def _restore_day13_strategy() -> None:
+    """Uma vez só: devolve o admin spot para MomentumRsi (15m + VolumePairList), como em 13/12."""
+    try:
+        if DAY13_MIGRATION_FILE.exists():
+            return
+        admin = _q("SELECT * FROM users WHERE role = 'admin' ORDER BY id LIMIT 1", fetch="one")
+        if admin and _user_market(admin) == MARKET_SPOT and admin["strategy"] != "MomentumRsi":
+            _q(
+                "UPDATE users SET strategy = ?, timeframe = ? WHERE id = ?",
+                ("MomentumRsi", "15m", admin["id"]),
+            )
+            print(
+                "[dash] estrategia do admin restaurada para MomentumRsi 15m (VolumePairList) como em 13/12",
+                flush=True,
+            )
+        DAY13_MIGRATION_FILE.parent.mkdir(parents=True, exist_ok=True)
+        DAY13_MIGRATION_FILE.write_text(_iso() + "\n")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[dash] migracao dia 13 falhou: {exc}", flush=True)
 
 
 def _public_user(user: Any) -> dict[str, Any]:
@@ -1850,7 +1905,7 @@ async def strategies(user: dict[str, Any] = Depends(require_session)) -> dict[st
         "timeframes": ALLOWED_TIMEFRAMES,
         "regime_timeframe": profile.get("regime_timeframe", "1h"),
         "regime_asset": "SPY" if market == MARKET_TRADFI else "BTC",
-        "regime_enabled": market != MARKET_TRADFI,
+        "regime_enabled": market != MARKET_TRADFI and bool(profile.get("uses_regime", True)),
         "managed": MANAGE_FREQTRADE,
         "profiles": profiles,
     }
@@ -2804,6 +2859,7 @@ async def _start_notifier() -> None:
     _init_db()
     _apply_admin_bootstrap()
     _sync_admin_env_keys()
+    _restore_day13_strategy()
     await bot_manager.start()
     asyncio.create_task(_notify_loop())
     asyncio.create_task(_tg_command_loop())
