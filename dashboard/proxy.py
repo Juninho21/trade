@@ -112,7 +112,7 @@ TRADFI_PAIRS = [
     "SPY/USDT:USDT",
     "QQQ/USDT:USDT",
 ]
-# Estratégias spot que operam a lista dinâmica de pares (como o bot fazia em 13/12):
+# Estratégias spot que operam a lista dinâmica de pares (top 25 por volume):
 # 25 pares de maior volume em USDT, atualizada a cada 30 min, com filtros.
 DYNAMIC_PAIRLIST_STRATEGIES = {"MomentumRsi"}
 VOLUME_PAIRLIST = [
@@ -197,12 +197,12 @@ STRATEGY_PROFILES = [
         "id": "MomentumRsi",
         "regime_timeframe": "1h",
         "uses_regime": False,
-        "label": "Momentum RSI (dia 13)",
+        "label": "Momentum RSI",
         "timeframe": "15m",
         "horizon": "Minutos a horas (mesmo dia)",
-        "description": "A estratégia que o bot operava em 13/12: compra momentum (EMA21 > EMA55, preço acima da EMA21, RSI 50–68, volume e volatilidade acima do mínimo) nos 25 pares de maior volume em USDT, com lista dinâmica atualizada a cada 30 min.",
+        "description": "Compra momentum (EMA21 > EMA55, preço acima da EMA21, RSI 50–68, volume e volatilidade acima do mínimo) nos 25 pares de maior volume em USDT, com lista dinâmica atualizada a cada 30 min.",
         "characteristics": "Spot, somente compra, 15m; trailing stop (1% após 2% de lucro), stop de 4%, ROI curto e proteções StoplossGuard/MaxDrawdown/Cooldown; sai por RSI > 75 ou EMA21 cruzando abaixo da EMA55.",
-        "best_for": "Quem quer o comportamento do dia 13: mais trades por dia, pares de maior volume/liquidez e gestão por trailing/proteções.",
+        "best_for": "Quem quer mais trades por dia, pares de maior volume/liquidez e gestão por trailing/proteções.",
         "risk": "alto",
         "backtest": {},
     },
@@ -505,7 +505,7 @@ class MultiBotManager:
             cfg["trading_mode"] = "spot"
             cfg["margin_mode"] = ""
             if strategy in DYNAMIC_PAIRLIST_STRATEGIES:
-                # Igual ao bot do dia 13: top 25 pares por volume em USDT (dinâmico).
+                # Top 25 pares por volume em USDT (dinâmico).
                 exchange["pair_whitelist"] = []
                 cfg["pairlists"] = [dict(p) for p in VOLUME_PAIRLIST]
             else:
@@ -1025,7 +1025,7 @@ DAY13_MIGRATION_FILE = pathlib.Path(
 
 
 def _restore_day13_strategy() -> None:
-    """Uma vez só: devolve o admin spot para MomentumRsi (15m + VolumePairList), como em 13/12."""
+    """Uma vez só: devolve o admin spot para MomentumRsi (15m + VolumePairList)."""
     try:
         if DAY13_MIGRATION_FILE.exists():
             return
@@ -1036,13 +1036,13 @@ def _restore_day13_strategy() -> None:
                 ("MomentumRsi", "15m", admin["id"]),
             )
             print(
-                "[dash] estrategia do admin restaurada para MomentumRsi 15m (VolumePairList) como em 13/12",
+                "[dash] estrategia do admin restaurada para MomentumRsi 15m (VolumePairList)",
                 flush=True,
             )
         DAY13_MIGRATION_FILE.parent.mkdir(parents=True, exist_ok=True)
         DAY13_MIGRATION_FILE.write_text(_iso() + "\n")
     except Exception as exc:  # noqa: BLE001
-        print(f"[dash] migracao dia 13 falhou: {exc}", flush=True)
+        print(f"[dash] migracao MomentumRsi falhou: {exc}", flush=True)
 
 
 def _public_user(user: Any) -> dict[str, Any]:
