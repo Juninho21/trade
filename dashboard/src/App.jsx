@@ -1854,7 +1854,9 @@ function DashboardApp() {
           )}
           <p className="muted small strategies-note">
             Nenhuma estratégia garante lucro. Backtests com taxa de 0,1% por lado em dados
-            históricos; resultados passados não garantem retorno futuro. Todas operam somente
+            históricos; resultados passados não garantem retorno futuro. Os números dos cartões
+            vieram dos backtests nos 10 pares originais — a lista fixa atual do bot tem 30 pares
+            (o Momentum RSI usa a lista dinâmica dos 40 maiores volumes). Todas operam somente
             compra; no modo TradFi usam perpétuos da Binance com alavancagem 1x (sem short).
           </p>
         </section>

@@ -112,11 +112,11 @@ TRADFI_PAIRS = [
     "SPY/USDT:USDT",
     "QQQ/USDT:USDT",
 ]
-# Estratégias spot que operam a lista dinâmica de pares (top 25 por volume):
-# 25 pares de maior volume em USDT, atualizada a cada 30 min, com filtros.
+# Estratégias spot que operam a lista dinâmica de pares (top 40 por volume):
+# 40 pares de maior volume em USDT, atualizada a cada 30 min, com filtros.
 DYNAMIC_PAIRLIST_STRATEGIES = {"MomentumRsi"}
 VOLUME_PAIRLIST = [
-    {"method": "VolumePairList", "number_assets": 25, "sort_key": "quoteVolume", "refresh_period": 1800},
+    {"method": "VolumePairList", "number_assets": 40, "sort_key": "quoteVolume", "refresh_period": 1800},
     {"method": "PriceFilter", "low_price_ratio": 0.01, "min_price": 0.0001, "max_price": 200000},
     {"method": "SpreadFilter", "max_spread_ratio": 0.01},
 ]
@@ -200,7 +200,7 @@ STRATEGY_PROFILES = [
         "label": "Momentum RSI",
         "timeframe": "15m",
         "horizon": "Minutos a horas (mesmo dia)",
-        "description": "Compra momentum (EMA21 > EMA55, preço acima da EMA21, RSI 50–68, volume e volatilidade acima do mínimo) nos 25 pares de maior volume em USDT, com lista dinâmica atualizada a cada 30 min.",
+        "description": "Compra momentum (EMA21 > EMA55, preço acima da EMA21, RSI 50–68, volume e volatilidade acima do mínimo) nos 40 pares de maior volume em USDT, com lista dinâmica atualizada a cada 30 min.",
         "characteristics": "Spot, somente compra, 15m; trailing stop (1% após 2% de lucro), stop de 4%, ROI curto e proteções StoplossGuard/MaxDrawdown/Cooldown; sai por RSI > 75 ou EMA21 cruzando abaixo da EMA55.",
         "best_for": "Quem quer mais trades por dia, pares de maior volume/liquidez e gestão por trailing/proteções.",
         "risk": "alto",
@@ -214,7 +214,7 @@ STRATEGY_PROFILES = [
         "timeframe": "4h",
         "horizon": "Semanas a meses",
         "description": "O clássico cruzamento dourado: compra quando a EMA50 cruza acima da EMA200 na 4h e vende quando a EMA50 cruza abaixo (death cross).",
-        "characteristics": "Spot, somente compra, 4h, 10 pares fixos; poucos trades, segura posição por semanas e stop de 8% — feita para capturar grandes ciclos de alta.",
+        "characteristics": "Spot, somente compra, 4h, 30 pares fixos; poucos trades, segura posição por semanas e stop de 8% — feita para capturar grandes ciclos de alta.",
         "best_for": "Quem quer a estratégia clássica de acompanhamento de tendência de longo prazo, com poucas operações e paciência para drawdowns.",
         "risk": "moderado",
         "backtest": {"period": "2024–2026", "trades": 72, "winrate": 23.6, "return_pct": 17.28, "drawdown_pct": 32.65},
@@ -227,7 +227,7 @@ STRATEGY_PROFILES = [
         "timeframe": "4h",
         "horizon": "Dias a semanas",
         "description": "Usa o indicador Supertrend (ATR 10, fator 3): compra quando ele vira para alta e o preço está acima da EMA200, e sai quando vira para baixa.",
-        "characteristics": "Spot, somente compra, 4h, 10 pares fixos; stop de 5%, vários stops pequenos e ganhos maiores nas tendências fortes.",
+        "characteristics": "Spot, somente compra, 4h, 30 pares fixos; stop de 5%, vários stops pequenos e ganhos maiores nas tendências fortes.",
         "best_for": "Quem gosta do Supertrend clássico e aceita stops frequentes para acompanhar tendências longas.",
         "risk": "alto",
         "backtest": {"period": "2024–2026", "trades": 208, "winrate": 32.7, "return_pct": 73.29, "drawdown_pct": 35.77},
