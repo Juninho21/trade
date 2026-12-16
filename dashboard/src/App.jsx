@@ -2008,7 +2008,17 @@ function DashboardApp() {
                 )}
               </p>
             </div>
-            <Pill tone={running ? "ok" : "warn"}>{state}</Pill>
+            <div className="head-right">
+              <button
+                className="btn btn-ghost btn-sm"
+                onClick={() => setMaxTradesOpen(true)}
+                title="ajustar o máximo de posições abertas ao mesmo tempo"
+                type="button"
+              >
+                limite: {bot.max_open_trades ?? "—"} posições
+              </button>
+              <Pill tone={running ? "ok" : "warn"}>{state}</Pill>
+            </div>
           </div>
           <div className="actions">
             <button
@@ -2108,14 +2118,6 @@ function DashboardApp() {
               <p className="muted small">resultado não realizado, atualizado a cada {REFRESH_MS / 1000}s</p>
             </div>
             <div className="head-right">
-              <button
-                className="btn btn-ghost btn-sm"
-                onClick={() => setMaxTradesOpen(true)}
-                title="ajustar o máximo de posições abertas ao mesmo tempo"
-                type="button"
-              >
-                limite: {bot.max_open_trades ?? "—"} posições
-              </button>
               <span className={`pill ${openOrders.length ? "pill-warn" : "pill-neutral"}`}>
                 {openOrders.length} ordem(ns) aberta(s)
               </span>
