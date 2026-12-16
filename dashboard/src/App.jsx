@@ -610,6 +610,90 @@ function ProfitCard({ profit, equity, points }) {
   );
 }
 
+function MaxOpenTradesModal({ open, onClose, current, onSaved, push }) {
+  const [value, setValue] = useState("3");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setValue(String(current || 3));
+    setError("");
+    setBusy(false);
+  }, [open, current]);
+
+  if (!open) return null;
+
+  async function submit(event) {
+    event.preventDefault();
+    const n = Number(value);
+    if (!Number.isInteger(n) || n < 1 || n > 20) {
+      setError("informe um número inteiro entre 1 e 20");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const res = await api.setMaxOpenTrades(n);
+      onSaved?.(res.user);
+      push?.("ok", res.message || `limite ajustado para ${n} posições`);
+      onClose();
+    } catch (err) {
+      setError(err.message || "não consegui salvar o limite");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="modal-backdrop" onClick={onClose} role="presentation">
+      <form
+        className="modal password-modal"
+        onClick={(e) => e.stopPropagation()}
+        onSubmit={submit}
+        role="dialog"
+        aria-modal="true"
+      >
+        <h3>Máximo de posições abertas</h3>
+        <p>
+          Quantas posições o bot pode manter abertas ao mesmo tempo (1 a 20), cada uma em um par
+          diferente. Ao salvar, o bot é reiniciado para aplicar.
+        </p>
+        <div className="password-form">
+          <label htmlFor="max-open-trades">Posições simultâneas</label>
+          <input
+            id="max-open-trades"
+            type="number"
+            min="1"
+            max="20"
+            step="1"
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            autoFocus
+          />
+          <p className="login-hint">
+            Com o valor por operação automático, o saldo livre é dividido entre as vagas: mais
+            posições = entradas menores (ex.: 3 posições dividem ~99% do saldo em 3 partes).
+          </p>
+          {error && (
+            <p className="login-error">
+              <TriangleAlert size={14} /> {error}
+            </p>
+          )}
+        </div>
+        <div className="modal-actions">
+          <button className="btn" onClick={onClose} disabled={busy} type="button">
+            cancelar
+          </button>
+          <button className="btn btn-primary" disabled={busy} type="submit">
+            {busy ? "salvando…" : "salvar limite"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 function PasswordModal({ open, onClose, onChanged }) {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
@@ -1273,6 +1357,7 @@ function DashboardApp() {
   const [confirm, setConfirm] = useState(null);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [maxTradesOpen, setMaxTradesOpen] = useState(false);
   const [usersOpen, setUsersOpen] = useState(false);
   const [busy, setBusy] = useState(null);
   const [busyId, setBusyId] = useState(null);
@@ -2023,6 +2108,14 @@ function DashboardApp() {
               <p className="muted small">resultado não realizado, atualizado a cada {REFRESH_MS / 1000}s</p>
             </div>
             <div className="head-right">
+              <button
+                className="btn btn-ghost btn-sm"
+                onClick={() => setMaxTradesOpen(true)}
+                title="ajustar o máximo de posições abertas ao mesmo tempo"
+                type="button"
+              >
+                limite: {bot.max_open_trades ?? "—"} posições
+              </button>
               <span className={`pill ${openOrders.length ? "pill-warn" : "pill-neutral"}`}>
                 {openOrders.length} ordem(ns) aberta(s)
               </span>
@@ -2085,6 +2178,17 @@ function DashboardApp() {
         open={accountOpen}
         onClose={() => setAccountOpen(false)}
         onUpdated={(user) => setCurrentUser((prev) => ({ ...(prev || {}), ...user }))}
+        push={push}
+      />
+
+      <MaxOpenTradesModal
+        open={maxTradesOpen}
+        onClose={() => setMaxTradesOpen(false)}
+        current={bot.max_open_trades ?? currentUser?.max_open_trades ?? 3}
+        onSaved={(user) => {
+          setCurrentUser((prev) => ({ ...(prev || {}), ...user }));
+          setTimeout(reload, 2500);
+        }}
         push={push}
       />
 

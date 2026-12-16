@@ -47,6 +47,12 @@ export const api = {
       headers: JSON_HEADERS,
       body: JSON.stringify(payload),
     }),
+  setMaxOpenTrades: (max_open_trades) =>
+    request("/api/account/max-open-trades", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ max_open_trades }),
+    }),
   forgotPassword: (email) =>
     request("/api/auth/forgot", {
       method: "POST",

@@ -100,6 +100,7 @@ STRATEGY_FILE = pathlib.Path(
 MARKET_SPOT = "spot"
 MARKET_TRADFI = "tradfi"
 ALLOWED_MARKETS = [MARKET_SPOT, MARKET_TRADFI]
+MAX_OPEN_TRADES_LIMIT = 20
 TRADFI_STRATEGY = "TradFiTrader"
 TRADFI_PAIRS = [
     "XAU/USDT:USDT",
@@ -516,6 +517,12 @@ class MultiBotManager:
         cfg["dry_run"] = bool(user["dry_run"])
         stake = _num(user["stake_amount"])
         cfg["stake_amount"] = round(stake, 2) if stake > 0 else "unlimited"
+        try:
+            mot = int(_num(user["max_open_trades"]))
+        except (KeyError, IndexError, TypeError):
+            mot = 0
+        if 1 <= mot <= MAX_OPEN_TRADES_LIMIT:
+            cfg["max_open_trades"] = mot
         strategy = user["strategy"] if user["strategy"] in STRATEGY_MAP else None
         if not strategy or _strategy_market(strategy) != market:
             strategy = _default_strategy_for(market)
@@ -867,7 +874,8 @@ def _init_db() -> None:
                 binance_secret TEXT NOT NULL DEFAULT '',
                 bot_enabled INTEGER NOT NULL DEFAULT 1,
                 stake_amount REAL NOT NULL DEFAULT 0,
-                market TEXT NOT NULL DEFAULT 'spot'
+                market TEXT NOT NULL DEFAULT 'spot',
+                max_open_trades INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS password_resets (
                 token_hash TEXT PRIMARY KEY,
@@ -888,6 +896,7 @@ def _init_db() -> None:
             "bot_enabled": "INTEGER NOT NULL DEFAULT 1",
             "stake_amount": "REAL NOT NULL DEFAULT 0",
             "market": "TEXT NOT NULL DEFAULT 'spot'",
+            "max_open_trades": "INTEGER NOT NULL DEFAULT 0",
         }
         for col, ddl in extra_cols.items():
             if col not in existing_cols:
@@ -1082,6 +1091,7 @@ def _public_user(user: Any) -> dict[str, Any]:
         "dry_run": bool(user["dry_run"]),
         "stake_amount": _num(user["stake_amount"]),
         "market": _user_market(user),
+        "max_open_trades": int(_num(user["max_open_trades"])) if "max_open_trades" in user.keys() else 0,
         "has_binance_key": bool(user["binance_key"]),
         "has_binance_secret": bool(user["binance_secret"]),
         "bot_enabled": bool(user["bot_enabled"]),
@@ -1445,6 +1455,52 @@ async def save_credentials(
         "user": _public_user(updated),
         "binance_key_masked": "••••" + eff_key[-4:] if eff_key else "",
         "message": "credenciais salvas e bot reiniciado",
+    }
+
+
+class MaxOpenTradesBody(BaseModel):
+    max_open_trades: int
+
+
+@app.post("/api/account/max-open-trades")
+async def save_max_open_trades(
+    body: MaxOpenTradesBody, user: dict[str, Any] = Depends(require_session)
+) -> dict[str, Any]:
+    fresh = _user_by_id(user["id"])
+    if not fresh:
+        raise HTTPException(status_code=401, detail="nao autenticado")
+    try:
+        value = int(body.max_open_trades)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="limite de posicoes invalido")
+    if value < 1 or value > MAX_OPEN_TRADES_LIMIT:
+        raise HTTPException(
+            status_code=400,
+            detail=f"o limite de posicoes abertas precisa ficar entre 1 e {MAX_OPEN_TRADES_LIMIT}",
+        )
+    uid = int(fresh["id"])
+    _q("UPDATE users SET max_open_trades = ? WHERE id = ?", (value, uid))
+    updated = _user_by_id(uid)
+    print(
+        f"[dash] limite de posicoes abertas de {fresh['email']} alterado para {value}",
+        flush=True,
+    )
+    if bot_manager.managed:
+        cfg = await bot_manager.restart_user(uid, timeout=60)
+        if not cfg:
+            raise HTTPException(
+                status_code=502,
+                detail="limite salvo, mas o bot nao subiu a tempo; confira os logs do container",
+            )
+    msg = (
+        f"limite de posições abertas ajustado para {value} e bot reiniciado"
+        if bot_manager.managed
+        else f"limite de posições abertas ajustado para {value}; reinicie o bot manualmente (modo local)"
+    )
+    return {
+        "ok": True,
+        "user": _public_user(updated),
+        "message": msg,
     }
 
 
