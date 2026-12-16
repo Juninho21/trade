@@ -1620,10 +1620,6 @@ function DashboardApp() {
   const running = botState === "running";
   const paused = botState === "paused";
   const stopped = botState === "stopped" || !botState;
-  const nextClose = bot.candles?.next_close ? new Date(bot.candles.next_close) : null;
-  const minutesToNext = bot.candles?.seconds_to_next
-    ? Math.max(0, Math.round(bot.candles.seconds_to_next / 60))
-    : null;
   const exposure = open.reduce((acc, t) => acc + (t.stake || 0), 0);
 
   return (
@@ -2003,9 +1999,8 @@ function DashboardApp() {
               <h2>Controle</h2>
               <p className="muted small">
                 {running ? "bot rodando" : paused ? "bot pausado" : "bot parado"}
-                {nextClose && running && (
-                  <> · próxima vela fecha {minutesToNext === 0 ? "agora" : `em ${minutesToNext} min`}</>
-                )}
+                {bot.strategy_label || bot.strategy ? ` · ${bot.strategy_label || bot.strategy}` : ""}
+                {bot.timeframe ? ` · ${bot.timeframe}` : ""}
               </p>
             </div>
             <div className="head-right">
@@ -2090,24 +2085,11 @@ function DashboardApp() {
               <Zap size={14} /> entrar
             </button>
           </div>
-          <dl className="facts">
-            <div>
-              <dt>pares</dt>
-              <dd>{(bot.pairs || []).map(pairName).join(" · ") || "—"}</dd>
-            </div>
-            <div>
-              <dt>stoploss</dt>
-              <dd>{pct((bot.stoploss || 0) * 100)}</dd>
-            </div>
-            <div>
-              <dt>próxima vela</dt>
-              <dd>
-                {nextClose
-                  ? `${nextClose.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}${minutesToNext !== null ? ` (${minutesToNext} min)` : ""}`
-                  : "—"}
-              </dd>
-            </div>
-          </dl>
+          <p className="muted small control-hint">
+            pausar e parar entradas bloqueiam novas entradas; as posições abertas continuam sendo
+            gerenciadas (sinal, stop ou “sair” em Posições abertas). encerrar desliga o processo do
+            bot.
+          </p>
           </section>
         </div>
 
