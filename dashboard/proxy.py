@@ -80,6 +80,34 @@ BOT_ROOT = pathlib.Path(os.environ.get("BOT_STATE_DIR", "/freqtrade/user_data/st
 BASE_CONFIG_FILE = pathlib.Path(os.environ.get("FREQTRADE_CONFIG", "/freqtrade/user_data/config.json"))
 BASE_PORT = int(os.environ.get("FREQTRADE_PORT", "8080"))
 MAX_USER_BOTS = max(1, int(os.environ.get("MAX_USER_BOTS", "3")))
+
+
+def _mem_limit_mb() -> int:
+    """RAM total do container (cgroup v2/v1). Sem cgroup, assume 1024 MB."""
+    override = os.environ.get("MEM_LIMIT_MB", "").strip()
+    if override.isdigit():
+        return max(256, int(override))
+    for path in ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"):
+        try:
+            raw = pathlib.Path(path).read_text().strip()
+        except OSError:
+            continue
+        if raw.isdigit():
+            val = int(raw)
+            # cgroup v1 sem limite devolve um numero gigante (2^63-) — ignora.
+            if 0 < val < (1 << 50):
+                return max(256, val // (1024 * 1024))
+    return 1024
+
+
+# Cada processo do freqtrade usa ~450-500 MB de RSS (medido com 40 pares), entao a
+# RAM do container — e nao MAX_USER_BOTS — define quantos bots cabem. Sem esse
+# limite o container estoura (OOMKilled) e o freqtrade sai do ar em loop.
+BOT_MEM_MB = int(os.environ.get("BOT_MEM_MB", "500"))
+DASH_MEM_RESERVE_MB = int(os.environ.get("DASH_MEM_RESERVE_MB", "260"))
+MEM_LIMIT_MB = _mem_limit_mb()
+RAM_BOT_CAPACITY = max(1, (MEM_LIMIT_MB - DASH_MEM_RESERVE_MB) // BOT_MEM_MB)
+EFFECTIVE_BOT_LIMIT = min(MAX_USER_BOTS, RAM_BOT_CAPACITY)
 _FERNET = Fernet(base64.urlsafe_b64encode(hashlib.sha256(DASH_SECRET + b"::binance").digest()))
 COOKIE = "dash_session"
 SESSION_TTL = 12 * 3600
@@ -650,8 +678,13 @@ class MultiBotManager:
         async with self.lock:
             if self.is_running(uid) or (uid in self.bots and self.bots[uid].get("task")):
                 return True
-            if self.running_count() >= MAX_USER_BOTS:
-                print(f"[bot u{uid}] limite MAX_USER_BOTS={MAX_USER_BOTS} atingido", flush=True)
+            if self.running_count() >= EFFECTIVE_BOT_LIMIT:
+                print(
+                    f"[bot u{uid}] sem espaco para mais um bot: rodando {self.running_count()}/"
+                    f"{EFFECTIVE_BOT_LIMIT} (RAM {MEM_LIMIT_MB}MB, {BOT_MEM_MB}MB por bot, "
+                    f"MAX_USER_BOTS={MAX_USER_BOTS})",
+                    flush=True,
+                )
                 return False
             self.bots.setdefault(uid, {})["task"] = asyncio.create_task(self._supervise_user(uid))
             return True
@@ -660,11 +693,17 @@ class MultiBotManager:
         if not self.managed:
             return
         users = _q("SELECT * FROM users WHERE bot_enabled = 1 ORDER BY id", fetch="all")
+        print(
+            f"[bot] RAM {MEM_LIMIT_MB}MB -> cabem {RAM_BOT_CAPACITY} bot(s) "
+            f"({BOT_MEM_MB}MB cada + {DASH_MEM_RESERVE_MB}MB de folga); "
+            f"limite efetivo {EFFECTIVE_BOT_LIMIT} (MAX_USER_BOTS={MAX_USER_BOTS})",
+            flush=True,
+        )
         started = 0
         for user in users:
-            if started >= MAX_USER_BOTS:
+            if started >= EFFECTIVE_BOT_LIMIT:
                 print(
-                    f"[bot] limite MAX_USER_BOTS={MAX_USER_BOTS} atingido; "
+                    f"[bot] limite efetivo {EFFECTIVE_BOT_LIMIT} atingido; "
                     f"{len(users) - started} usuario(s) ficaram sem bot",
                     flush=True,
                 )
@@ -735,11 +774,11 @@ class MultiBotManager:
             return None
         async with self.lock:
             if not self.is_running(uid) and not (uid in self.bots and self.bots[uid].get("task")):
-                if self.running_count() >= MAX_USER_BOTS:
+                if self.running_count() >= EFFECTIVE_BOT_LIMIT:
                     raise HTTPException(
                         status_code=503,
-                        detail=f"limite de bots ativos no servidor ({MAX_USER_BOTS}); "
-                        "aumente MAX_USER_BOTS/plano ou desative outro usuario",
+                        detail=f"limite de bots ativos no servidor ({EFFECTIVE_BOT_LIMIT}); "
+                        "aumente o plano (RAM) ou desative outro usuario",
                     )
                 self.bots.setdefault(uid, {})["task"] = asyncio.create_task(self._supervise_user(uid))
             else:
@@ -1314,10 +1353,10 @@ async def auth_signup(body: SignupBody) -> JSONResponse:
     password = _validate_password(body.password)
     if _user_by_email(email):
         raise HTTPException(status_code=409, detail="email ja cadastrado")
-    if bot_manager.managed and bot_manager.running_count() >= MAX_USER_BOTS:
+    if bot_manager.managed and bot_manager.running_count() >= EFFECTIVE_BOT_LIMIT:
         raise HTTPException(
             status_code=503,
-            detail=f"limite de bots ativos no servidor ({MAX_USER_BOTS}); tente novamente depois",
+            detail=f"limite de bots ativos no servidor ({EFFECTIVE_BOT_LIMIT}); tente novamente depois",
         )
     key = (body.binance_key or "").strip()
     secret = (body.binance_secret or "").strip()
@@ -1597,10 +1636,10 @@ async def create_user(
     role = "admin" if (body.role or "").strip().lower() == "admin" else "user"
     if _user_by_email(email):
         raise HTTPException(status_code=409, detail="email ja cadastrado")
-    if bot_manager.managed and bot_manager.running_count() >= MAX_USER_BOTS:
+    if bot_manager.managed and bot_manager.running_count() >= EFFECTIVE_BOT_LIMIT:
         raise HTTPException(
             status_code=503,
-            detail=f"limite de bots ativos no servidor ({MAX_USER_BOTS})",
+            detail=f"limite de bots ativos no servidor ({EFFECTIVE_BOT_LIMIT})",
         )
     user = _create_user(email, password, role)
     _q(

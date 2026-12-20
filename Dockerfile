@@ -26,6 +26,11 @@ RUN chmod +x /freqtrade/entrypoint.sh \
     && mkdir -p /freqtrade/user_data/state /freqtrade/user_data/state/wa /freqtrade/user_data/logs \
     && chown -R ftuser:ftuser /freqtrade
 
+# Python/pandas em container de 1 GB: limita as arenas do glibc (menos RSS e menos
+# fragmentacao com threads — freqtrade roda api_server, ccxt e rpc em threads).
+ENV MALLOC_ARENA_MAX=2
+ENV PYTHONUNBUFFERED=1
+
 USER ftuser
 WORKDIR /freqtrade
 
