@@ -1162,6 +1162,33 @@ def _apply_default_timeframe() -> None:
     _write_active_timeframe(DEFAULT_TIMEFRAME)
 
 
+MAX_TRADES_MIGRATION_FILE = pathlib.Path(
+    os.environ.get("MAX_TRADES_MIGRATION_FILE")
+    or (
+        pathlib.Path(os.environ.get("BOT_STATE_DIR", "/freqtrade/user_data/state/users")).parent
+        / "max_open_trades_3.done"
+    )
+)
+
+
+def _apply_max_open_trades_3() -> None:
+    """Uma vez só: limita o admin a 3 posições abertas (US$ ~18 cobre 3x o mínimo da Binance).
+
+    Depois disso o botão "ajustar posições abertas" do painel volta a mandar.
+    """
+    try:
+        if MAX_TRADES_MIGRATION_FILE.exists():
+            return
+        admin = _q("SELECT * FROM users WHERE role = 'admin' ORDER BY id LIMIT 1", fetch="one")
+        if admin:
+            _q("UPDATE users SET max_open_trades = 3 WHERE id = ?", (admin["id"],))
+            print("[dash] limite de posicoes abertas do admin definido em 3", flush=True)
+        MAX_TRADES_MIGRATION_FILE.parent.mkdir(parents=True, exist_ok=True)
+        MAX_TRADES_MIGRATION_FILE.write_text(_iso() + "\n")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[dash] migracao max_open_trades falhou: {exc}", flush=True)
+
+
 def _public_user(user: Any) -> dict[str, Any]:
     return {
         "id": user["id"],
@@ -2880,6 +2907,7 @@ async def _start_notifier() -> None:
     _sync_admin_env_keys()
     _restore_day13_strategy()
     _apply_default_timeframe()
+    _apply_max_open_trades_3()
     await bot_manager.start()
     asyncio.create_task(_notify_loop())
     asyncio.create_task(_tg_command_loop())
