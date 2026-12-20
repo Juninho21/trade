@@ -34,12 +34,6 @@ export const api = {
       headers: JSON_HEADERS,
       body: JSON.stringify({ email, password }),
     }),
-  signup: (payload) =>
-    request("/api/auth/signup", {
-      method: "POST",
-      headers: JSON_HEADERS,
-      body: JSON.stringify(payload),
-    }),
   account: () => request("/api/account"),
   saveCredentials: (payload) =>
     request("/api/account/credentials", {
@@ -66,20 +60,6 @@ export const api = {
       body: JSON.stringify({ token, new_password }),
     }),
   me: () => request("/api/me"),
-  users: () => request("/api/users"),
-  createUser: (email, password, role) =>
-    request("/api/users", {
-      method: "POST",
-      headers: JSON_HEADERS,
-      body: JSON.stringify({ email, password, role }),
-    }),
-  updateUser: (id, payload) =>
-    request(`/api/users/${id}`, {
-      method: "PATCH",
-      headers: JSON_HEADERS,
-      body: JSON.stringify(payload),
-    }),
-  deleteUser: (id) => request(`/api/users/${id}`, { method: "DELETE" }),
   logout: () => request("/api/logout", { method: "POST" }),
   changePassword: (current_password, new_password) =>
     request("/api/password/change", {

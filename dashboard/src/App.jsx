@@ -116,19 +116,15 @@ function useToasts() {
 
 /* ------------------------------------------------------------------ login */
 function Login({ onDone }) {
-  const [mode, setMode] = useState("login"); // login | forgot | setup | signup
+  const [mode, setMode] = useState("login"); // login | forgot | setup
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPw, setConfirmPw] = useState("");
-  const [binanceKey, setBinanceKey] = useState("");
-  const [binanceSecret, setBinanceSecret] = useState("");
-  const [dryRun, setDryRun] = useState(true);
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [busy, setBusy] = useState(false);
   const [emailConfigured, setEmailConfigured] = useState(true);
   const [resetMinutes, setResetMinutes] = useState(30);
-  const [signupOpen, setSignupOpen] = useState(false);
 
   useEffect(() => {
     api
@@ -136,7 +132,6 @@ function Login({ onDone }) {
       .then((status) => {
         if (status.needs_setup) setMode("setup");
         setEmailConfigured(Boolean(status.email_configured));
-        setSignupOpen(Boolean(status.signup_open));
         if (status.reset_ttl_min) setResetMinutes(status.reset_ttl_min);
       })
       .catch(() => {});
@@ -167,16 +162,6 @@ function Login({ onDone }) {
         if (password !== confirmPw) throw new Error("as senhas não conferem");
         await api.setupAdmin(email, password);
         onDone();
-      } else if (mode === "signup") {
-        if (password !== confirmPw) throw new Error("as senhas não conferem");
-        await api.signup({
-          email,
-          password,
-          binance_key: binanceKey,
-          binance_secret: binanceSecret,
-          dry_run: dryRun,
-        });
-        onDone();
       } else {
         await api.login(email, password);
         onDone();
@@ -189,13 +174,7 @@ function Login({ onDone }) {
   }
 
   const title =
-    mode === "forgot"
-      ? "Esqueci a senha"
-      : mode === "setup"
-        ? "Criar administrador"
-        : mode === "signup"
-          ? "Criar conta"
-          : "Entrar no painel";
+    mode === "forgot" ? "Esqueci a senha" : mode === "setup" ? "Criar administrador" : "Entrar no painel";
 
   return (
     <div className="login-wrap">
@@ -246,50 +225,6 @@ function Login({ onDone }) {
             />
           </>
         )}
-        {mode === "signup" && (
-          <>
-            <label htmlFor="pw2">Confirmar senha</label>
-            <input
-              id="pw2"
-              type="password"
-              autoComplete="new-password"
-              value={confirmPw}
-              onChange={(e) => setConfirmPw(e.target.value)}
-              placeholder="••••••••"
-            />
-            <label htmlFor="bkey">API Key da Binance (opcional)</label>
-            <input
-              id="bkey"
-              type="text"
-              value={binanceKey}
-              onChange={(e) => setBinanceKey(e.target.value)}
-              placeholder="deixe em branco para preencher depois"
-              autoComplete="off"
-            />
-            <label htmlFor="bsecret">API Secret da Binance (opcional)</label>
-            <input
-              id="bsecret"
-              type="password"
-              value={binanceSecret}
-              onChange={(e) => setBinanceSecret(e.target.value)}
-              placeholder="secret da API"
-              autoComplete="off"
-            />
-            <label className="check-row" htmlFor="dryrun">
-              <input
-                id="dryrun"
-                type="checkbox"
-                checked={dryRun}
-                onChange={(e) => setDryRun(e.target.checked)}
-              />
-              <span>Modo dry-run (simulado, sem ordens reais)</span>
-            </label>
-            <p className="login-hint">
-              Segurança: use uma API key somente Spot, sem permissão de saque, com IP whitelist.
-              As credenciais ficam criptografadas no servidor e cada usuário tem seu próprio bot.
-            </p>
-          </>
-        )}
         {mode === "setup" && (
           <p className="login-hint">
             Primeiro acesso: este e-mail será o administrador (mínimo 6 caracteres na senha).
@@ -318,31 +253,17 @@ function Login({ onDone }) {
               ? "enviar link de redefinição"
               : mode === "setup"
                 ? "criar administrador"
-                : mode === "signup"
-                  ? "criar conta"
-                  : "entrar"}
+                : "entrar"}
         </button>
         <div className="login-links">
           {mode === "login" && (
-            <>
-              <button type="button" className="link-btn" onClick={() => switchMode("forgot")}>
-                esqueci minha senha
-              </button>
-              {signupOpen && (
-                <button type="button" className="link-btn" onClick={() => switchMode("signup")}>
-                  criar conta
-                </button>
-              )}
-            </>
+            <button type="button" className="link-btn" onClick={() => switchMode("forgot")}>
+              esqueci minha senha
+            </button>
           )}
           {mode === "forgot" && (
             <button type="button" className="link-btn" onClick={() => switchMode("login")}>
               voltar ao login
-            </button>
-          )}
-          {mode === "signup" && (
-            <button type="button" className="link-btn" onClick={() => switchMode("login")}>
-              já tenho conta — entrar
             </button>
           )}
         </div>
@@ -864,8 +785,7 @@ function AccountModal({ open, onClose, onUpdated, push }) {
       >
         <h3>Conta Binance e operação</h3>
         <p>
-          Cada usuário opera com a própria conta. A chave fica criptografada no servidor e o bot
-          usa somente Spot, sem alavancagem.
+          A chave fica criptografada no servidor e o bot usa somente Spot, sem alavancagem.
         </p>
         {account && (
           <p className="login-hint">
@@ -937,189 +857,6 @@ function AccountModal({ open, onClose, onUpdated, push }) {
           </button>
         </div>
       </form>
-    </div>
-  );
-}
-
-function UsersModal({ open, onClose, me, push }) {
-  const [users, setUsers] = useState([]);
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [role, setRole] = useState("user");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  const load = useCallback(async () => {
-    try {
-      const res = await api.users();
-      setUsers(res.users || []);
-      setError("");
-    } catch (err) {
-      setError(err.message || "não consegui carregar usuários");
-    }
-  }, []);
-
-  useEffect(() => {
-    if (open) {
-      setEmail("");
-      setPassword("");
-      setRole("user");
-      setError("");
-      setBusy(false);
-      load();
-    }
-  }, [open, load]);
-
-  if (!open) return null;
-
-  async function create(event) {
-    event.preventDefault();
-    setBusy(true);
-    setError("");
-    try {
-      await api.createUser(email, password, role);
-      setEmail("");
-      setPassword("");
-      setRole("user");
-      push("ok", "usuário criado");
-      await load();
-    } catch (err) {
-      setError(err.message || "não consegui criar o usuário");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function editEmail(user) {
-    const next = window.prompt("Novo e-mail:", user.email);
-    if (!next || next.trim().toLowerCase() === user.email) return;
-    try {
-      await api.updateUser(user.id, { email: next.trim() });
-      push("ok", "e-mail atualizado");
-      await load();
-    } catch (err) {
-      setError(err.message || "não consegui alterar o e-mail");
-    }
-  }
-
-  async function resetUserPassword(user) {
-    const next = window.prompt(`Nova senha para ${user.email} (mínimo 6 caracteres):`, "");
-    if (!next) return;
-    try {
-      await api.updateUser(user.id, { new_password: next });
-      push("ok", `senha de ${user.email} atualizada`);
-      setError("");
-    } catch (err) {
-      setError(err.message || "não consegui alterar a senha");
-    }
-  }
-
-  async function removeUser(user) {
-    if (!window.confirm(`Remover o usuário ${user.email}?`)) return;
-    try {
-      await api.deleteUser(user.id);
-      push("ok", "usuário removido");
-      await load();
-    } catch (err) {
-      setError(err.message || "não consegui remover");
-    }
-  }
-
-  return (
-    <div className="modal-backdrop" onClick={onClose} role="presentation">
-      <div
-        className="modal users-modal"
-        onClick={(e) => e.stopPropagation()}
-        role="dialog"
-        aria-modal="true"
-      >
-        <h3>Usuários do painel</h3>
-        <p>Cadastre pessoas com e-mail e senha. Administradores podem trocar estratégia, intervalo e usuários.</p>
-        <form className="password-form" onSubmit={create}>
-          <div className="user-create-grid">
-            <div>
-              <label htmlFor="new-user-email">E-mail</label>
-              <input
-                id="new-user-email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="pessoa@email.com"
-              />
-            </div>
-            <div>
-              <label htmlFor="new-user-pw">Senha inicial</label>
-              <input
-                id="new-user-pw"
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="mín. 6 caracteres"
-              />
-            </div>
-            <div>
-              <label htmlFor="new-user-role">Papel</label>
-              <select id="new-user-role" value={role} onChange={(e) => setRole(e.target.value)}>
-                <option value="user">usuário</option>
-                <option value="admin">administrador</option>
-              </select>
-            </div>
-          </div>
-          <div className="modal-actions users-create-actions">
-            <button
-              className="btn btn-primary"
-              type="submit"
-              disabled={busy || !email || password.length < 6}
-            >
-              {busy ? "adicionando…" : "adicionar usuário"}
-            </button>
-          </div>
-        </form>
-        {error && (
-          <p className="login-error">
-            <TriangleAlert size={14} /> {error}
-          </p>
-        )}
-        <div className="users-list">
-          {users.map((u) => (
-            <div className="user-row" key={u.id}>
-              <div className="user-id">
-                <strong>{u.email}</strong>
-                <span className="tag">{u.role}</span>
-                {me?.id === u.id && <span className="tag ml">você</span>}
-              </div>
-              <div className="user-actions">
-                <button className="btn btn-ghost btn-sm" type="button" onClick={() => editEmail(u)}>
-                  email
-                </button>
-                {me?.id !== u.id && (
-                  <button
-                    className="btn btn-ghost btn-sm"
-                    type="button"
-                    onClick={() => resetUserPassword(u)}
-                  >
-                    senha
-                  </button>
-                )}
-                {me?.id !== u.id && (
-                  <button
-                    className="btn btn-ghost btn-sm btn-danger"
-                    type="button"
-                    onClick={() => removeUser(u)}
-                  >
-                    remover
-                  </button>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-        <div className="modal-actions">
-          <button className="btn" onClick={onClose} type="button">
-            fechar
-          </button>
-        </div>
-      </div>
     </div>
   );
 }
@@ -1358,7 +1095,6 @@ function DashboardApp() {
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [maxTradesOpen, setMaxTradesOpen] = useState(false);
-  const [usersOpen, setUsersOpen] = useState(false);
   const [busy, setBusy] = useState(null);
   const [busyId, setBusyId] = useState(null);
   const [pair, setPair] = useState("");
@@ -1654,10 +1390,7 @@ function DashboardApp() {
             </Pill>
           )}
           {currentUser && (
-            <Pill tone="neutral">
-              {currentUser.email}
-              {currentUser.role === "admin" ? " · admin" : ""}
-            </Pill>
+            <Pill tone="neutral">{currentUser.email}</Pill>
           )}
         </div>
 
@@ -1670,16 +1403,6 @@ function DashboardApp() {
           >
             Conta / API
           </button>
-          {currentUser?.role === "admin" && (
-            <button
-              className="btn btn-ghost btn-sm"
-              onClick={() => setUsersOpen(true)}
-              title="gerenciar usuários"
-              type="button"
-            >
-              usuários
-            </button>
-          )}
           <button
             className="btn btn-ghost btn-sm"
             onClick={() => setPasswordOpen(true)}
@@ -2173,13 +1896,6 @@ function DashboardApp() {
           setCurrentUser((prev) => ({ ...(prev || {}), ...user }));
           setTimeout(reload, 2500);
         }}
-        push={push}
-      />
-
-      <UsersModal
-        open={usersOpen}
-        onClose={() => setUsersOpen(false)}
-        me={currentUser}
         push={push}
       />
 

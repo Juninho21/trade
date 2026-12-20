@@ -153,27 +153,24 @@ Operação pelo MCP oficial da Northflank, instalado no Hermes (`hermes mcp list
 
 Nunca pule do 1 para o 3.
 
-## Multiusuário, cadastro e credenciais da Binance
+## Acesso único e credenciais da Binance
 
-- **Login por e-mail e senha** (sessão em cookie httpOnly). O administrador gerencia contas em
-  **usuários** (criar, editar, resetar senha, remover). O cadastro público fica disponível em
-  **criar conta** quando `DASH_SIGNUP_OPEN=1` (padrão); use `DASH_SIGNUP_OPEN=0` para fechar.
-- **Cadastro de novo usuário** pede e-mail, senha e, opcionalmente, API Key/Secret da Binance.
-  Sem chaves o usuário só opera em dry-run; para ativar o modo real as duas chaves são obrigatórias.
-- **Isolamento por usuário:** cada conta tem seu próprio processo freqtrade (portas
-  8080 + id, somente em 127.0.0.1), config em `user_data/state/users/u<id>/config.json`
-  (`chmod 600`), SQLite próprio (`tradesv3.sqlite`), estratégia e timeframe independentes.
-  O bot do administrador preserva o SQLite antigo (`tradesv3.live.sqlite`).
+- **Usuário único:** o painel tem uma só conta. No primeiro acesso aparece "Criar
+  administrador"; depois disso não existe cadastro público nem tela de usuários. Se houver
+  mais de um registro em `dash_users.sqlite`, o startup mantém apenas o admin mais antigo e
+  remove os demais (`_enforce_single_user`).
+- **Login por e-mail e senha** (sessão em cookie httpOnly), com "esqueci minha senha" e troca
+  de senha no topo do painel.
+- **Um processo freqtrade** (porta 8080, somente 127.0.0.1), config regenerado a cada troca de
+  estratégia/timeframe em `user_data/state/users/u1/config.json` (`chmod 600`). O SQLite do
+  bot continua o `user_data/state/tradesv3.live.sqlite`.
 - **Credenciais criptografadas** com Fernet derivado de `DASH_SECRET` (defina um
   `DASH_SECRET` fixo nas variáveis do deploy para que as chaves continuem legíveis após
-  restarts/redeploys). O botão **API Binance** no topo permite cadastrar/atualizar chaves e
-  alternar dry-run/real, reiniciando apenas o bot do próprio usuário.
-- **Limite de processos:** `MAX_USER_BOTS` (padrão 3) bots simultâneos no servidor; ao atingir
-  o limite, novos cadastros/criações retornam erro 503. O limite efetivo também respeita a RAM
-  do container (1 bot a cada ~500 MB + 260 MB de folga): em 1 GB roda só 1 bot.
-- **Migração automática:** o schema antigo de usuários é atualizado e o admin existente recebe
-  a estratégia/timeframe ativos e as chaves do ambiente (`FREQTRADE__EXCHANGE__KEY/SECRET`).
-- **Telegram/alertas** continuam apontados para o bot do administrador.
+  restarts/redeploys). O botão **Conta / API** no topo permite cadastrar/atualizar chaves e
+  alternar dry-run/real, reiniciando o bot.
+- **Migração automática:** o schema antigo é atualizado e o admin existente recebe a
+  estratégia/timeframe ativos e as chaves do ambiente (`FREQTRADE__EXCHANGE__KEY/SECRET`).
+- **Telegram/alertas** apontam para esse bot único.
 - Estado persistente em `user_data/state/` (volume `trade`), incluindo `dash_users.sqlite` e
   a pasta `users/`.
 

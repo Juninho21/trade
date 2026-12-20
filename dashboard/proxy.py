@@ -75,7 +75,6 @@ SMTP_STARTTLS = os.environ.get("SMTP_STARTTLS", "1").strip().lower() not in ("0"
 RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "").strip()
 EMAIL_FROM = os.environ.get("EMAIL_FROM", "").strip() or SMTP_FROM
 EMAIL_CONFIGURED = bool(RESEND_API_KEY or SMTP_HOST)
-SIGNUP_OPEN = os.environ.get("DASH_SIGNUP_OPEN", "1").strip().lower() not in ("0", "false", "no", "off")
 BOT_ROOT = pathlib.Path(os.environ.get("BOT_STATE_DIR", "/freqtrade/user_data/state/users"))
 BASE_CONFIG_FILE = pathlib.Path(os.environ.get("FREQTRADE_CONFIG", "/freqtrade/user_data/config.json"))
 BASE_PORT = int(os.environ.get("FREQTRADE_PORT", "8080"))
@@ -692,7 +691,10 @@ class MultiBotManager:
     async def start(self) -> None:
         if not self.managed:
             return
-        users = _q("SELECT * FROM users WHERE bot_enabled = 1 ORDER BY id", fetch="all")
+        users = _q(
+            "SELECT * FROM users WHERE bot_enabled = 1 AND role = 'admin' ORDER BY id LIMIT 1",
+            fetch="all",
+        )
         print(
             f"[bot] RAM {MEM_LIMIT_MB}MB -> cabem {RAM_BOT_CAPACITY} bot(s) "
             f"({BOT_MEM_MB}MB cada + {DASH_MEM_RESERVE_MB}MB de folga); "
@@ -1075,6 +1077,26 @@ def _apply_admin_bootstrap() -> None:
     print(f"[dash] admin via bootstrap {action}: {email}", flush=True)
 
 
+async def _enforce_single_user() -> None:
+    """Modo usuario unico: mantem apenas a conta admin mais antiga e remove as demais."""
+    rows = _q("SELECT * FROM users ORDER BY id", fetch="all")
+    if not rows:
+        return
+    admins = [u for u in rows if u["role"] == "admin"]
+    keep = admins[0] if admins else rows[0]
+    keep_id = int(keep["id"])
+    if keep["role"] != "admin":
+        _q("UPDATE users SET role = 'admin' WHERE id = ?", (keep_id,))
+    for u in rows:
+        uid = int(u["id"])
+        if uid == keep_id:
+            continue
+        await bot_manager.stop_user(uid)
+        _q("DELETE FROM password_resets WHERE user_id = ?", (uid,))
+        _q("DELETE FROM users WHERE id = ?", (uid,))
+        print(f"[dash] usuario removido (modo usuario unico): id={uid} {u['email']}", flush=True)
+
+
 def _sync_admin_env_keys() -> None:
     """Recriptografa as chaves de exchange do admin a partir do ambiente (se presentes)."""
     key = os.environ.get("FREQTRADE__EXCHANGE__KEY", "").strip()
@@ -1225,13 +1247,6 @@ async def require_session(request: Request) -> dict[str, Any]:
     return user_dict
 
 
-async def require_admin(request: Request) -> dict[str, Any]:
-    user = await require_session(request)
-    if user.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="apenas administrador")
-    return user
-
-
 async def _send_email(to: str, subject: str, text: str) -> dict[str, Any]:
     if RESEND_API_KEY:
         try:
@@ -1298,18 +1313,6 @@ class ResetBody(BaseModel):
     new_password: str
 
 
-class UserCreateBody(BaseModel):
-    email: str
-    password: str
-    role: str = "user"
-
-
-class UserPatchBody(BaseModel):
-    email: str | None = None
-    role: str | None = None
-    new_password: str | None = None
-
-
 def _validate_email(email: str) -> str:
     clean = (email or "").strip().lower()
     if not EMAIL_RE.match(clean) or len(clean) > 254:
@@ -1331,52 +1334,9 @@ def auth_status() -> dict[str, Any]:
     count = _q("SELECT COUNT(*) AS c FROM users", fetch="one")["c"]
     return {
         "needs_setup": count == 0,
-        "signup_open": SIGNUP_OPEN,
         "email_configured": EMAIL_CONFIGURED,
         "reset_ttl_min": max(1, RESET_TTL // 60),
     }
-
-
-class SignupBody(BaseModel):
-    email: str
-    password: str
-    binance_key: str = ""
-    binance_secret: str = ""
-    dry_run: bool = True
-
-
-@app.post("/api/auth/signup")
-async def auth_signup(body: SignupBody) -> JSONResponse:
-    if not SIGNUP_OPEN:
-        raise HTTPException(status_code=403, detail="cadastro de novos usuarios desativado")
-    email = _validate_email(body.email)
-    password = _validate_password(body.password)
-    if _user_by_email(email):
-        raise HTTPException(status_code=409, detail="email ja cadastrado")
-    if bot_manager.managed and bot_manager.running_count() >= EFFECTIVE_BOT_LIMIT:
-        raise HTTPException(
-            status_code=503,
-            detail=f"limite de bots ativos no servidor ({EFFECTIVE_BOT_LIMIT}); tente novamente depois",
-        )
-    key = (body.binance_key or "").strip()
-    secret = (body.binance_secret or "").strip()
-    if not body.dry_run and (not key or not secret):
-        raise HTTPException(
-            status_code=400,
-            detail="para operar em modo real informe API key e secret da Binance",
-        )
-    user = _create_user(email, password, "user")
-    _q(
-        "UPDATE users SET strategy = 'DayTrader', timeframe = '15m', dry_run = ?, "
-        "binance_key = ?, binance_secret = ? WHERE id = ?",
-        (1 if body.dry_run else 0, _enc(key), _enc(secret), user["id"]),
-    )
-    fresh = _user_by_id(user["id"])
-    await bot_manager.ensure_started(int(fresh["id"]))
-    print(f"[dash] novo usuario cadastrado: {email} (dry_run={bool(fresh['dry_run'])})", flush=True)
-    resp = JSONResponse({"ok": True, "user": _public_user(fresh)})
-    _set_session_cookie(resp, fresh)
-    return resp
 
 
 @app.post("/api/auth/setup")
@@ -1619,90 +1579,6 @@ def change_password(
     resp = JSONResponse({"ok": True, "message": "senha alterada com sucesso"})
     _set_session_cookie(resp, fresh)
     return resp
-
-
-@app.get("/api/users")
-def list_users(admin: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
-    rows = _q("SELECT * FROM users ORDER BY id", fetch="all")
-    return {"ok": True, "users": [_public_user(u) for u in rows], "me": _public_user(admin)}
-
-
-@app.post("/api/users")
-async def create_user(
-    body: UserCreateBody, admin: dict[str, Any] = Depends(require_admin)
-) -> dict[str, Any]:
-    email = _validate_email(body.email)
-    password = _validate_password(body.password)
-    role = "admin" if (body.role or "").strip().lower() == "admin" else "user"
-    if _user_by_email(email):
-        raise HTTPException(status_code=409, detail="email ja cadastrado")
-    if bot_manager.managed and bot_manager.running_count() >= EFFECTIVE_BOT_LIMIT:
-        raise HTTPException(
-            status_code=503,
-            detail=f"limite de bots ativos no servidor ({EFFECTIVE_BOT_LIMIT})",
-        )
-    user = _create_user(email, password, role)
-    _q(
-        "UPDATE users SET strategy = 'DayTrader', timeframe = '15m', dry_run = 1 WHERE id = ?",
-        (user["id"],),
-    )
-    fresh = _user_by_id(user["id"])
-    await bot_manager.ensure_started(int(fresh["id"]))
-    print(f"[dash] usuario criado por {admin['email']}: {email} ({role})", flush=True)
-    return {"ok": True, "user": _public_user(fresh)}
-
-
-@app.patch("/api/users/{uid}")
-def update_user(
-    uid: int, body: UserPatchBody, admin: dict[str, Any] = Depends(require_admin)
-) -> dict[str, Any]:
-    target = _user_by_id(uid)
-    if not target:
-        raise HTTPException(status_code=404, detail="usuario nao encontrado")
-    updates: dict[str, Any] = {}
-    if body.email is not None:
-        email = _validate_email(body.email)
-        other = _user_by_email(email)
-        if other and other["id"] != uid:
-            raise HTTPException(status_code=409, detail="email ja cadastrado")
-        updates["email"] = email
-    if body.role is not None:
-        role = "admin" if body.role.strip().lower() == "admin" else "user"
-        if target["role"] == "admin" and role != "admin":
-            admins = _q("SELECT COUNT(*) AS c FROM users WHERE role = 'admin'", fetch="one")["c"]
-            if admins <= 1:
-                raise HTTPException(status_code=400, detail="nao pode remover o ultimo administrador")
-        updates["role"] = role
-    if body.new_password is not None:
-        password = _validate_password(body.new_password)
-        salt = secrets.token_hex(16)
-        updates["salt"] = salt
-        updates["password_hash"] = _hash_pwd(password, salt)
-    if updates:
-        cols = ", ".join(f"{k} = ?" for k in updates)
-        _q(f"UPDATE users SET {cols} WHERE id = ?", (*updates.values(), uid))
-        print(f"[dash] usuario {uid} atualizado por {admin['email']}: {', '.join(updates)}", flush=True)
-    return {"ok": True, "user": _public_user(_user_by_id(uid))}
-
-
-@app.delete("/api/users/{uid}")
-async def delete_user(
-    uid: int, admin: dict[str, Any] = Depends(require_admin)
-) -> dict[str, Any]:
-    target = _user_by_id(uid)
-    if not target:
-        raise HTTPException(status_code=404, detail="usuario nao encontrado")
-    if target["id"] == admin["id"]:
-        raise HTTPException(status_code=400, detail="nao pode remover o proprio usuario")
-    if target["role"] == "admin":
-        admins = _q("SELECT COUNT(*) AS c FROM users WHERE role = 'admin'", fetch="one")["c"]
-        if admins <= 1:
-            raise HTTPException(status_code=400, detail="nao pode remover o ultimo administrador")
-    await bot_manager.stop_user(uid)
-    _q("DELETE FROM password_resets WHERE user_id = ?", (uid,))
-    _q("DELETE FROM users WHERE id = ?", (uid,))
-    print(f"[dash] usuario {uid} removido por {admin['email']}", flush=True)
-    return {"ok": True}
 
 
 # ---------------------------------------------------------------- freqtrade
@@ -2979,6 +2855,7 @@ async def _tg_command_loop() -> None:
 async def _start_notifier() -> None:
     _init_db()
     _apply_admin_bootstrap()
+    await _enforce_single_user()
     _sync_admin_env_keys()
     _restore_day13_strategy()
     await bot_manager.start()
@@ -3002,6 +2879,9 @@ if WEB_DIR.exists():
 
     @app.get("/{full_path:path}")
     async def spa(full_path: str):
+        if full_path == "api" or full_path.startswith("api/"):
+            # rota de API que nao existe (ex.: recursos de multiusuario removidos)
+            raise HTTPException(status_code=404, detail="not found")
         candidate = WEB_DIR / full_path
         if full_path and candidate.is_file():
             return FileResponse(candidate)

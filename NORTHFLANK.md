@@ -31,23 +31,19 @@ não tem conta Git vinculada. Para voltar a privado, conecte o GitHub em
 Project → Integrations → Git e depois `gh api -X PATCH repos/Juninho21/trade -F private=true`.
 
 
-### Multiusuário (variáveis de ambiente relevantes)
+### Usuário único (variáveis de ambiente relevantes)
 
 - `DASH_SECRET`: chave fixa para criptografar as API keys da Binance no SQLite (defina uma vez;
   mudar depois invalida as credenciais salvas).
-- `DASH_SIGNUP_OPEN`: `1` (padrão) permite cadastro público em "criar conta"; `0` fecha.
-- `MAX_USER_BOTS`: número máximo de processos freqtrade simultâneos (padrão `3`);
-  cada bot usa uma porta interna `8080 + id` (admin = 8080, próximo usuário = 8081...).
-- **Limite real é a RAM:** cada freqtrade ocupa ~450-500 MB de RSS (medido com 40 pares).
-  O proxy lê o limite do cgroup (`memory.max`) e calcula
-  `(RAM - 260 MB de folga) / 500 MB`. No plano `nf-compute-50` (1 GB) cabe **1 bot**:
-  o admin sobe e os demais ficam sem bot (log `[bot] RAM ... -> cabem N bot(s)`).
-  Com 2 GB (ex.: `nf-compute-100-2`, US$24/mês) cabem 3 bots. Sobram overrides
-  `BOT_MEM_MB` (500), `DASH_MEM_RESERVE_MB` (260) e `MEM_LIMIT_MB` (força a RAM).
-  Sem esse limite o container estourava a memória (`OOMKilled`, exit 9) e reiniciava
-  em loop de ~1 h, deixando o freqtrade fora do ar por vários minutos a cada ciclo.
-- `BOT_STATE_DIR`: pasta persistente dos bots dos usuários (padrão
-  `/freqtrade/user_data/state/users`).
+- `DASH_SIGNUP_OPEN` não existe mais: o sistema não aceita cadastro de novos usuários
+  (rotas `/api/auth/signup` e `/api/users` foram removidas). O startup mantém só o admin
+  mais antigo e apaga os demais registros de `dash_users.sqlite`.
+- **Um bot freqtrade** (porta 8080 interna). A RAM do container ainda é respeitada: o proxy lê
+  `memory.max` e calcula quantos bots cabem (`(RAM - 260 MB) / 500 MB`); em 1 GB cabe 1
+  (log `[bot] RAM ... -> cabem N bot(s)`). Cada freqtrade ocupa ~450-500 MB de RSS medidos
+  com 40 pares — sem esse cálculo o container estourava (`OOMKilled`, exit 9) e reiniciava
+  em loop de ~1 h.
+- `BOT_STATE_DIR`: pasta persistente do bot (padrão `/freqtrade/user_data/state/users`).
 - `DASH_USERS_DB`: caminho do SQLite de usuários (padrão
   `/freqtrade/user_data/state/dash_users.sqlite`).
 - A imagem instala `cryptography>=42` para o Fernet das credenciais.
