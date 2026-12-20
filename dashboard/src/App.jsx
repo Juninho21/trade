@@ -531,10 +531,13 @@ function ProfitCard({ profit, equity, points }) {
   );
 }
 
-function MaxOpenTradesModal({ open, onClose, current, onSaved, push }) {
+function MaxOpenTradesModal({ open, onClose, current, onSaved, push, balanceUsdt, minStake, maxByBalance }) {
   const [value, setValue] = useState("3");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const cap = Number(maxByBalance || 0);
+  const saldo = Number(balanceUsdt || 0);
+  const minimo = Number(minStake || 0);
 
   useEffect(() => {
     if (!open) return;
@@ -550,6 +553,12 @@ function MaxOpenTradesModal({ open, onClose, current, onSaved, push }) {
     const n = Number(value);
     if (!Number.isInteger(n) || n < 1 || n > 20) {
       setError("informe um número inteiro entre 1 e 20");
+      return;
+    }
+    if (cap > 0 && n > cap) {
+      setError(
+        `o saldo de US$ ${saldo.toFixed(2)} comporta no máximo ${cap} posição(ões): cada ordem precisa de ~US$ ${minimo.toFixed(2)} (mínimo da Binance)`
+      );
       return;
     }
     setBusy(true);
@@ -577,8 +586,9 @@ function MaxOpenTradesModal({ open, onClose, current, onSaved, push }) {
       >
         <h3>Máximo de posições abertas</h3>
         <p>
-          Quantas posições o bot pode manter abertas ao mesmo tempo (1 a 20), cada uma em um par
-          diferente. Ao salvar, o bot é reiniciado para aplicar.
+          Quantas posições o bot pode manter abertas ao mesmo tempo, cada uma em um par diferente.
+          O limite só é aceito se o saldo da conta comportar. Ao salvar, o bot é reiniciado para
+          aplicar.
         </p>
         <div className="password-form">
           <label htmlFor="max-open-trades">Posições simultâneas</label>
@@ -586,15 +596,16 @@ function MaxOpenTradesModal({ open, onClose, current, onSaved, push }) {
             id="max-open-trades"
             type="number"
             min="1"
-            max="20"
+            max={cap > 0 ? cap : 20}
             step="1"
             value={value}
             onChange={(e) => setValue(e.target.value)}
             autoFocus
           />
           <p className="login-hint">
-            Com o valor por operação automático, o saldo livre é dividido entre as vagas: mais
-            posições = entradas menores (ex.: 3 posições dividem ~99% do saldo em 3 partes).
+            {cap > 0
+              ? `Saldo US$ ${saldo.toFixed(2)} · mínimo ~US$ ${minimo.toFixed(2)} por ordem → até ${cap} posição(ões) ao mesmo tempo.`
+              : "Com o valor por operação automático, o saldo livre é dividido entre as vagas disponíveis."}
           </p>
           {error && (
             <p className="login-error">
@@ -1892,6 +1903,9 @@ function DashboardApp() {
         open={maxTradesOpen}
         onClose={() => setMaxTradesOpen(false)}
         current={bot.max_open_trades ?? currentUser?.max_open_trades ?? 3}
+        balanceUsdt={balance.total}
+        minStake={balance.min_stake}
+        maxByBalance={balance.max_positions}
         onSaved={(user) => {
           setCurrentUser((prev) => ({ ...(prev || {}), ...user }));
           setTimeout(reload, 2500);

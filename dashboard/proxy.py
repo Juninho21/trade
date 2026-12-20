@@ -1525,6 +1525,33 @@ async def save_max_open_trades(
             status_code=400,
             detail=f"o limite de posicoes abertas precisa ficar entre 1 e {MAX_OPEN_TRADES_LIMIT}",
         )
+    # O limite so e aceito se o saldo da conta comportar: cada posicao precisa do
+    # minimo de ordem da Binance (~US$5,4 com a reserva de stoploss).
+    try:
+        cfg_now = await ft_get("/api/v1/show_config")
+        bal_now = await ft_get("/api/v1/balance")
+        balance_usdt = _num(bal_now.get("total"))
+        capacity, min_stake = _positions_capacity(balance_usdt, _num(cfg_now.get("stoploss")))
+    except Exception as exc:  # noqa: BLE001
+        print(f"[dash] sem saldo do bot para validar limite de posicoes: {exc}", flush=True)
+    else:
+        if capacity <= 0:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"saldo insuficiente (US$ {balance_usdt:.2f}): cada ordem exige "
+                    f"~US$ {min_stake:.2f}, o minimo da Binance"
+                ),
+            )
+        if value > capacity:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"com o saldo de US$ {balance_usdt:.2f} o maximo e {capacity} "
+                    f"posicao(oes): cada ordem precisa de ~US$ {min_stake:.2f} "
+                    f"(minimo da Binance)"
+                ),
+            )
     uid = int(fresh["id"])
     _q("UPDATE users SET max_open_trades = ? WHERE id = ?", (value, uid))
     updated = _user_by_id(uid)
@@ -1714,6 +1741,28 @@ def _stake_display(cfg: dict[str, Any], balance: dict[str, Any]) -> float:
     return round(free / max_open, 2)
 
 
+# Minimo por ordem na Binance spot: US$5 de notional, mais a reserva que o freqtrade
+# aplica (amount_reserve_percent + stoploss da estrategia). Com stop de 3% da ~US$5,41.
+MIN_ORDER_USDT = float(os.environ.get("MIN_ORDER_USDT", "5"))
+AMOUNT_RESERVE_PERCENT = float(os.environ.get("AMOUNT_RESERVE_PERCENT", "0.05"))
+
+
+def _min_stake_for_stoploss(stoploss_pct: float | None) -> float:
+    stop = abs(float(stoploss_pct)) if stoploss_pct else 0.03
+    if stop <= 0 or stop >= 1:
+        stop = 0.03
+    factor = max(1.0, min((1.0 + AMOUNT_RESERVE_PERCENT) / (1 - stop), 1.5))
+    return round(MIN_ORDER_USDT * factor, 4)
+
+
+def _positions_capacity(balance_usdt: float, stoploss_pct: float | None) -> tuple[int, float]:
+    """Quantas posicoes o saldo suporta e o minimo por ordem (em USDT)."""
+    min_stake = _min_stake_for_stoploss(stoploss_pct)
+    if balance_usdt <= 0:
+        return 0, min_stake
+    return max(1, int(balance_usdt // min_stake)), min_stake
+
+
 _REGIME_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 REGIME_TIMEFRAMES = {"15m", "30m", "1h", "2h", "4h", "6h", "12h", "1d"}
 
@@ -1818,6 +1867,8 @@ async def _summary_payload() -> dict[str, Any]:
     fees = sum(_num(t.get("fee_open_cost")) + _num(t.get("fee_close_cost")) for t in trades)
     day = next((d for d in daily if _today(d)), {})
     equity_curve = _equity_curve(daily, _num(profit.get("profit_closed_coin")))
+    balance_usdt = _num(balance.get("total"))
+    min_stake, max_by_balance = _positions_capacity(balance_usdt, _num(cfg.get("stoploss")))
 
     return {
         "ok": True,
@@ -1843,7 +1894,9 @@ async def _summary_payload() -> dict[str, Any]:
             "candles": _candle_window(_num(cfg.get("timeframe_min"), 5)),
         },
         "balance": {
-            "total": _num(balance.get("total")),
+            "total": balance_usdt,
+            "min_stake": min_stake,
+            "max_positions": max_by_balance,
             "currencies": balance.get("currencies", []),
         },
         "profit": {
