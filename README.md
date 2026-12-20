@@ -164,6 +164,9 @@ Nunca pule do 1 para o 3.
 - **Um processo freqtrade** (porta 8080, somente 127.0.0.1), config regenerado a cada troca de
   estratégia/timeframe em `user_data/state/users/u1/config.json` (`chmod 600`). O SQLite do
   bot continua o `user_data/state/tradesv3.live.sqlite`.
+- **Intervalo das operações sempre inicia em 5m** (`DEFAULT_TIMEFRAME`): no boot do container
+  o admin é forçado para 5m, e trocas de estratégia/mercado sem intervalo explícito também
+  usam 5m. O seletor do painel continua permitindo escolher outro intervalo na sessão.
 - **Credenciais criptografadas** com Fernet derivado de `DASH_SECRET` (defina um
   `DASH_SECRET` fixo nas variáveis do deploy para que as chaves continuem legíveis após
   restarts/redeploys). O botão **Conta / API** no topo permite cadastrar/atualizar chaves e

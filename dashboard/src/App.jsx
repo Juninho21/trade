@@ -884,7 +884,7 @@ function Confirm({ open, title, body, confirmLabel, onCancel, onConfirm, busy })
 function OpenPositions({ trades, onExit, busyId, bot }) {
   if (!trades.length) {
     const c = bot?.candles || {};
-    const tf = c.timeframe_min || 15;
+    const tf = c.timeframe_min || 5;
     const last = c.last_close ? new Date(c.last_close) : null;
     const next = c.next_close ? new Date(c.next_close) : null;
     const hhmm = (d) =>

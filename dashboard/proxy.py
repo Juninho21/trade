@@ -165,7 +165,7 @@ STRATEGY_PROFILES = [
         "id": "DayTrader",
         "regime_timeframe": "4h",
         "label": "Day Trader",
-        "timeframe": "15m",
+        "timeframe": "5m",
         "horizon": "Minutos a horas (mesmo dia)",
         "description": "Compra correções fortes de alts em tendência de alta, com filtro de regime do BTC em 4h.",
         "characteristics": "Operações intradiárias (duração média ~7h), só compra, fica em USDT em bear market.",
@@ -177,7 +177,7 @@ STRATEGY_PROFILES = [
         "id": "SwingTrader",
         "regime_timeframe": "1d",
         "label": "Swing Trader",
-        "timeframe": "4h",
+        "timeframe": "5m",
         "horizon": "Dias a algumas semanas",
         "description": "Compra correções de alts em tendência de alta confirmada no 4h, com o BTC em regime de alta no diário.",
         "characteristics": "Menos trades, segura dias/semanas, stop mais largo e saída por regime/tendência.",
@@ -189,7 +189,7 @@ STRATEGY_PROFILES = [
         "id": "PositionTrader",
         "regime_timeframe": "1d",
         "label": "Position Trader",
-        "timeframe": "1d",
+        "timeframe": "5m",
         "horizon": "Semanas a vários meses",
         "description": "Segue tendências macro diárias: compra correções de ativos acima da EMA200 com BTC em regime de alta.",
         "characteristics": "Poucos trades, foco em grandes ciclos, sai quando o preço perde a EMA50 ou o regime desliga.",
@@ -201,7 +201,7 @@ STRATEGY_PROFILES = [
         "id": "NewsTrader",
         "regime_timeframe": "4h",
         "label": "News Trader",
-        "timeframe": "15m",
+        "timeframe": "5m",
         "horizon": "Minutos (pós-notícia)",
         "description": "Detecta o choque típico de notícia (volume anormal + candle forte) e opera a reação por poucos candles.",
         "characteristics": "Sem feed de notícias externo: usa volume/volatilidade; só compra choques positivos; stop curto.",
@@ -213,7 +213,7 @@ STRATEGY_PROFILES = [
         "id": "TrendFollower",
         "regime_timeframe": "4h",
         "label": "Tendências de Mercado",
-        "timeframe": "1h",
+        "timeframe": "5m",
         "horizon": "Horas a dias",
         "description": "Segue rompimentos de tendência com EMA alinhada e força no BTC em 4h.",
         "characteristics": "Compra força/rompimento, deixa o lucro correr com trailing stop e sai quando a tendência vira.",
@@ -226,10 +226,10 @@ STRATEGY_PROFILES = [
         "regime_timeframe": "1h",
         "uses_regime": False,
         "label": "Momentum RSI",
-        "timeframe": "15m",
-        "horizon": "Minutos a horas (mesmo dia)",
-        "description": "Compra momentum (EMA21 > EMA55, preço acima da EMA21, RSI 50–68, volume e volatilidade acima do mínimo) nos 40 pares de maior volume em USDT, com lista dinâmica atualizada a cada 30 min.",
-        "characteristics": "Spot, somente compra, 15m; trailing stop (1% após 2% de lucro), stop de 4%, ROI curto e proteções StoplossGuard/MaxDrawdown/Cooldown; sai por RSI > 75 ou EMA21 cruzando abaixo da EMA55.",
+        "timeframe": "5m",
+        "horizon": "Minutos (mesmo dia)",
+        "description": "Compra momentum (EMA21 > EMA55, preço acima da EMA21, RSI 42–72, volume acima de 60% da média e volatilidade mínima) nos 40 pares de maior volume em USDT, com lista dinâmica atualizada a cada 30 min.",
+        "characteristics": "Spot, somente compra, 5m; trailing stop (0,8% após 1,2% de lucro), stop de 3%, ROI curto (2% em 15 min) e proteções StoplossGuard/MaxDrawdown/Cooldown; sai por RSI > 70 ou EMA21 cruzando abaixo da EMA55. Ajustada para abrir ordens com mais frequência.",
         "best_for": "Quem quer mais trades por dia, pares de maior volume/liquidez e gestão por trailing/proteções.",
         "risk": "alto",
         "backtest": {},
@@ -239,7 +239,7 @@ STRATEGY_PROFILES = [
         "regime_timeframe": "4h",
         "uses_regime": False,
         "label": "Golden Cross",
-        "timeframe": "4h",
+        "timeframe": "5m",
         "horizon": "Semanas a meses",
         "description": "O clássico cruzamento dourado: compra quando a EMA50 cruza acima da EMA200 na 4h e vende quando a EMA50 cruza abaixo (death cross).",
         "characteristics": "Spot, somente compra, 4h, 30 pares fixos; poucos trades, segura posição por semanas e stop de 8% — feita para capturar grandes ciclos de alta.",
@@ -252,7 +252,7 @@ STRATEGY_PROFILES = [
         "regime_timeframe": "4h",
         "uses_regime": False,
         "label": "Supertrend",
-        "timeframe": "4h",
+        "timeframe": "5m",
         "horizon": "Dias a semanas",
         "description": "Usa o indicador Supertrend (ATR 10, fator 3): compra quando ele vira para alta e o preço está acima da EMA200, e sai quando vira para baixa.",
         "characteristics": "Spot, somente compra, 4h, 30 pares fixos; stop de 5%, vários stops pequenos e ganhos maiores nas tendências fortes.",
@@ -265,7 +265,7 @@ STRATEGY_PROFILES = [
         "market": MARKET_TRADFI,
         "regime_timeframe": "4h",
         "label": "TradFi — Ouro, ações e ETFs",
-        "timeframe": "1h",
+        "timeframe": "5m",
         "horizon": "Horas a dias",
         "description": "Opera os perpétuos TradFi da Binance (ouro, prata, ações e ETFs dos EUA) comprando correções em tendência de alta de cada ativo; o SPY em 4h é mostrado como referência de mercado.",
         "characteristics": "Futures USDT (perpétuos TradFi), somente compra, alavancagem 1x, sem short; sem filtro externo — só entra se o próprio ativo estiver acima da EMA200 em tendência de alta.",
@@ -320,6 +320,11 @@ TIMEFRAME_FILE = pathlib.Path(
     os.environ.get("TIMEFRAME_FILE", "/freqtrade/user_data/state/active_timeframe.txt")
 )
 ALLOWED_TIMEFRAMES = ["1m", "5m", "15m", "30m", "1h", "4h", "1d"]
+# Intervalo padrao das operacoes: o bot sempre inicia em 5m (boot, troca de
+# estrategia, troca de mercado ou primeiro acesso).
+DEFAULT_TIMEFRAME = os.environ.get("DEFAULT_TIMEFRAME", "5m").strip()
+if DEFAULT_TIMEFRAME not in ALLOWED_TIMEFRAMES:
+    DEFAULT_TIMEFRAME = "5m"
 
 
 def _read_active_timeframe(strategy: str | None = None) -> str:
@@ -333,7 +338,7 @@ def _read_active_timeframe(strategy: str | None = None) -> str:
         tf = STRATEGY_MAP[strategy].get("timeframe")
         if tf in ALLOWED_TIMEFRAMES:
             return tf
-    return "15m"
+    return DEFAULT_TIMEFRAME
 
 
 def _write_active_timeframe(tf: str) -> None:
@@ -538,7 +543,7 @@ class MultiBotManager:
         uid = int(user["id"])
         d = self.dir_for(uid)
         d.mkdir(parents=True, exist_ok=True)
-        tf = user["timeframe"] if user["timeframe"] in ALLOWED_TIMEFRAMES else "15m"
+        tf = user["timeframe"] if user["timeframe"] in ALLOWED_TIMEFRAMES else DEFAULT_TIMEFRAME
         market = _user_market(user)
         cfg["timeframe"] = tf
         cfg["dry_run"] = bool(user["dry_run"])
@@ -909,7 +914,7 @@ def _init_db() -> None:
                 role TEXT NOT NULL DEFAULT 'user',
                 created_at TEXT NOT NULL,
                 strategy TEXT NOT NULL DEFAULT 'DayTrader',
-                timeframe TEXT NOT NULL DEFAULT '15m',
+                timeframe TEXT NOT NULL DEFAULT '5m',
                 dry_run INTEGER NOT NULL DEFAULT 1,
                 binance_key TEXT NOT NULL DEFAULT '',
                 binance_secret TEXT NOT NULL DEFAULT '',
@@ -930,7 +935,7 @@ def _init_db() -> None:
         existing_cols = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
         extra_cols = {
             "strategy": "TEXT NOT NULL DEFAULT 'DayTrader'",
-            "timeframe": "TEXT NOT NULL DEFAULT '15m'",
+            "timeframe": "TEXT NOT NULL DEFAULT '5m'",
             "dry_run": "INTEGER NOT NULL DEFAULT 1",
             "binance_key": "TEXT NOT NULL DEFAULT ''",
             "binance_secret": "TEXT NOT NULL DEFAULT ''",
@@ -965,7 +970,7 @@ def _init_db() -> None:
                 try:
                     init_tf = _read_active_timeframe(init_strategy)
                 except Exception:  # noqa: BLE001
-                    init_tf = "15m"
+                    init_tf = DEFAULT_TIMEFRAME
                 dry_run = 0 if base_cfg.get("dry_run") is False else 1
                 env_key = os.environ.get("FREQTRADE__EXCHANGE__KEY", "")
                 env_secret = os.environ.get("FREQTRADE__EXCHANGE__SECRET", "")
@@ -1004,7 +1009,7 @@ def _init_db() -> None:
                 try:
                     init_tf = _read_active_timeframe(init_strategy)
                 except Exception:  # noqa: BLE001
-                    init_tf = "15m"
+                    init_tf = DEFAULT_TIMEFRAME
                 dry_run = 0 if base_cfg.get("dry_run") is False else 1
                 env_key = os.environ.get("FREQTRADE__EXCHANGE__KEY", "")
                 env_secret = os.environ.get("FREQTRADE__EXCHANGE__SECRET", "")
@@ -1121,7 +1126,7 @@ DAY13_MIGRATION_FILE = pathlib.Path(
 
 
 def _restore_day13_strategy() -> None:
-    """Uma vez só: devolve o admin spot para MomentumRsi (15m + VolumePairList)."""
+    """Uma vez só: devolve o admin spot para MomentumRsi (5m + VolumePairList)."""
     try:
         if DAY13_MIGRATION_FILE.exists():
             return
@@ -1129,16 +1134,32 @@ def _restore_day13_strategy() -> None:
         if admin and _user_market(admin) == MARKET_SPOT and admin["strategy"] != "MomentumRsi":
             _q(
                 "UPDATE users SET strategy = ?, timeframe = ? WHERE id = ?",
-                ("MomentumRsi", "15m", admin["id"]),
+                ("MomentumRsi", DEFAULT_TIMEFRAME, admin["id"]),
             )
             print(
-                "[dash] estrategia do admin restaurada para MomentumRsi 15m (VolumePairList)",
+                "[dash] estrategia do admin restaurada para MomentumRsi "
+                f"{DEFAULT_TIMEFRAME} (VolumePairList)",
                 flush=True,
             )
         DAY13_MIGRATION_FILE.parent.mkdir(parents=True, exist_ok=True)
         DAY13_MIGRATION_FILE.write_text(_iso() + "\n")
     except Exception as exc:  # noqa: BLE001
         print(f"[dash] migracao MomentumRsi falhou: {exc}", flush=True)
+
+
+def _apply_default_timeframe() -> None:
+    """O intervalo das operacoes sempre inicia em DEFAULT_TIMEFRAME (5m) a cada boot."""
+    admin = _q("SELECT * FROM users WHERE role = 'admin' ORDER BY id LIMIT 1", fetch="one")
+    if not admin:
+        return
+    if str(admin["timeframe"]) != DEFAULT_TIMEFRAME:
+        _q("UPDATE users SET timeframe = ? WHERE id = ?", (DEFAULT_TIMEFRAME, admin["id"]))
+        print(
+            f"[dash] intervalo das operacoes reiniciado para {DEFAULT_TIMEFRAME} "
+            f"(estava {admin['timeframe']})",
+            flush=True,
+        )
+    _write_active_timeframe(DEFAULT_TIMEFRAME)
 
 
 def _public_user(user: Any) -> dict[str, Any]:
@@ -1924,7 +1945,7 @@ async def switch_strategy(
     target = body.strategy.strip()
     if target not in STRATEGY_MAP:
         raise HTTPException(status_code=400, detail="estrategia desconhecida")
-    target_tf = (body.timeframe or STRATEGY_MAP[target]["timeframe"]).strip()
+    target_tf = (body.timeframe or DEFAULT_TIMEFRAME).strip()
     result = await bot_manager.switch_for_user(user, target, target_tf)
     if result.get("changed"):
         st = STRATEGY_MAP.get(target, {})
@@ -1994,7 +2015,7 @@ async def switch_market(
                 "(com Futures habilitado na conta)",
             )
     strategy = _default_strategy_for(market)
-    timeframe = STRATEGY_MAP[strategy]["timeframe"]
+    timeframe = DEFAULT_TIMEFRAME
     _q(
         "UPDATE users SET market = ?, strategy = ?, timeframe = ? WHERE id = ?",
         (market, strategy, timeframe, uid),
@@ -2187,7 +2208,7 @@ async def candles(pair: str, limit: int = 160) -> dict[str, Any]:
     limit = max(30, min(int(limit), 500))
     try:
         cfg = await ft_get("/api/v1/show_config")
-        tf = cfg.get("timeframe") or "15m"
+        tf = cfg.get("timeframe") or DEFAULT_TIMEFRAME
         payload = await ft_post(
             "/api/v1/pair_candles",
             {"pair": pair, "timeframe": tf, "limit": limit, "columns": CANDLE_COLUMNS},
@@ -2858,6 +2879,7 @@ async def _start_notifier() -> None:
     await _enforce_single_user()
     _sync_admin_env_keys()
     _restore_day13_strategy()
+    _apply_default_timeframe()
     await bot_manager.start()
     asyncio.create_task(_notify_loop())
     asyncio.create_task(_tg_command_loop())

@@ -1,17 +1,19 @@
 """
-MomentumRsi — estratégia base para validar a infraestrutura (dry-run).
+MomentumRsi — estratégia base (spot, somente compra).
 
 Lógica simples e auditável, sem TA-Lib (só pandas), para não depender de
 bibliotecas nativas na imagem:
 
-  entrada: EMA21 acima da EMA55, preço acima da EMA21, RSI entre 50 e 68
-           (momentum sem comprar sobrecompra), volume acima da média e
-           volatilidade mínima (ATR/preço) para evitar mercado morto.
-  saída:   RSI acima de 75 ou EMA21 cruzando abaixo da EMA55.
+  entrada: EMA21 acima da EMA55, preço acima da EMA21, RSI entre 42 e 72
+           (momentum sem comprar sobrecompra extrema), volume acima de 60%
+           da média e volatilidade mínima (ATR/preço) para evitar mercado morto.
+  saída:   RSI acima de 70 ou EMA21 cruzando abaixo da EMA55, com ROI curto.
 
-Proteções (stoploss global, trailing e as proteções do config) fazem o
-trabalho de risco. Isto NÃO é uma estratégia lucrativa comprovada — serve
-para provar que o bot sobe, baixa candles, calcula sinal e registra trades.
+Ajustada para abrir ordens com mais frequência: intervalo de 5m, filtros mais
+permissivos, alvos de lucro menores (saída rápida) e cooldown curto. As
+proteções (StoplossGuard, MaxDrawdown, Cooldown) continuam ativas. Isto NÃO é
+uma estratégia lucrativa comprovada — serve para operar com frequência com
+controle de risco.
 """
 
 from datetime import datetime
@@ -25,15 +27,15 @@ from freqtrade.strategy import IStrategy
 class MomentumRsi(IStrategy):
     INTERFACE_VERSION = 3
 
-    timeframe = "15m"
+    timeframe = "5m"
     can_short = False
 
-    # Risco
-    minimal_roi = {"0": 0.05, "60": 0.02, "120": 0.01, "240": 0}
-    stoploss = -0.04
+    # Risco (alvos curtos: fecha rápido para abrir a próxima ordem)
+    minimal_roi = {"0": 0.02, "15": 0.012, "30": 0.006, "60": 0}
+    stoploss = -0.03
     trailing_stop = True
-    trailing_stop_positive = 0.01
-    trailing_stop_positive_offset = 0.02
+    trailing_stop_positive = 0.008
+    trailing_stop_positive_offset = 0.012
     trailing_only_offset_is_reached = True
     use_custom_stoploss = False
 
@@ -56,26 +58,27 @@ class MomentumRsi(IStrategy):
     }
 
     # ------------------------------------------------------------- proteções
+    # Janelas em candles de 5m (60 candles = 5h, 180 = 15h, 300 = 25h).
     @property
     def protections(self):
         return [
             {
                 "method": "StoplossGuard",
-                "lookback_period_candles": 60,
-                "trade_limit": 4,
-                "stop_duration_candles": 30,
+                "lookback_period_candles": 180,
+                "trade_limit": 8,
+                "stop_duration_candles": 60,
                 "only_per_pair": False,
             },
             {
                 "method": "MaxDrawdown",
-                "lookback_period_candles": 200,
-                "trade_limit": 20,
-                "stop_duration_candles": 60,
+                "lookback_period_candles": 300,
+                "trade_limit": 40,
+                "stop_duration_candles": 120,
                 "max_allowed_drawdown": 0.2,
             },
             {
                 "method": "CooldownPeriod",
-                "stop_duration_candles": 5,
+                "stop_duration_candles": 6,
             },
         ]
 
@@ -121,17 +124,15 @@ class MomentumRsi(IStrategy):
         long_cond = (
             (dataframe["ema_fast"] > dataframe["ema_slow"])
             & (dataframe["close"] > dataframe["ema_fast"])
-            & (dataframe["rsi"].between(50, 68))
-            & (dataframe["volume"] > dataframe["vol_sma"])
-            & (dataframe["atr_pct"] > 0.0008)
-            & (dataframe["ema_spread"] > 0.0005)
+            & (dataframe["rsi"].between(42, 72))
+            & (dataframe["volume"] > dataframe["vol_sma"] * 0.6)
+            & (dataframe["atr_pct"] > 0.0005)
         )
         dataframe.loc[long_cond, ["enter_long", "enter_tag"]] = (1, "ema_momentum")
         return dataframe
 
     # ------------------------------------------------------------------- exit
     def populate_exit_trend(self, dataframe: DataFrame, metadata: dict) -> DataFrame:
-        exit_cond = (dataframe["rsi"] > 75) | (dataframe["ema_fast"] < dataframe["ema_slow"])
+        exit_cond = (dataframe["rsi"] > 70) | (dataframe["ema_fast"] < dataframe["ema_slow"])
         dataframe.loc[exit_cond, ["exit_long", "exit_tag"]] = (1, "rsi_ou_cruzamento")
         return dataframe
-

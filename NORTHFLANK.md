@@ -35,6 +35,9 @@ Project → Integrations → Git e depois `gh api -X PATCH repos/Juninho21/trade
 
 - `DASH_SECRET`: chave fixa para criptografar as API keys da Binance no SQLite (defina uma vez;
   mudar depois invalida as credenciais salvas).
+- `DEFAULT_TIMEFRAME` (padrão `5m`): intervalo das operações em que o bot sempre inicia —
+  no boot do container o admin é forçado para esse intervalo (`_apply_default_timeframe`),
+  e trocas de estratégia/mercado sem intervalo explícito também usam esse valor.
 - `DASH_SIGNUP_OPEN` não existe mais: o sistema não aceita cadastro de novos usuários
   (rotas `/api/auth/signup` e `/api/users` foram removidas). O startup mantém só o admin
   mais antigo e apaga os demais registros de `dash_users.sqlite`.
