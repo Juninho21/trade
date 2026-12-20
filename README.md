@@ -169,7 +169,8 @@ Nunca pule do 1 para o 3.
   restarts/redeploys). O botão **API Binance** no topo permite cadastrar/atualizar chaves e
   alternar dry-run/real, reiniciando apenas o bot do próprio usuário.
 - **Limite de processos:** `MAX_USER_BOTS` (padrão 3) bots simultâneos no servidor; ao atingir
-  o limite, novos cadastros/criações retornam erro 503.
+  o limite, novos cadastros/criações retornam erro 503. O limite efetivo também respeita a RAM
+  do container (1 bot a cada ~500 MB + 260 MB de folga): em 1 GB roda só 1 bot.
 - **Migração automática:** o schema antigo de usuários é atualizado e o admin existente recebe
   a estratégia/timeframe ativos e as chaves do ambiente (`FREQTRADE__EXCHANGE__KEY/SECRET`).
 - **Telegram/alertas** continuam apontados para o bot do administrador.

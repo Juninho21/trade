@@ -38,6 +38,14 @@ Project → Integrations → Git e depois `gh api -X PATCH repos/Juninho21/trade
 - `DASH_SIGNUP_OPEN`: `1` (padrão) permite cadastro público em "criar conta"; `0` fecha.
 - `MAX_USER_BOTS`: número máximo de processos freqtrade simultâneos (padrão `3`);
   cada bot usa uma porta interna `8080 + id` (admin = 8080, próximo usuário = 8081...).
+- **Limite real é a RAM:** cada freqtrade ocupa ~450-500 MB de RSS (medido com 40 pares).
+  O proxy lê o limite do cgroup (`memory.max`) e calcula
+  `(RAM - 260 MB de folga) / 500 MB`. No plano `nf-compute-50` (1 GB) cabe **1 bot**:
+  o admin sobe e os demais ficam sem bot (log `[bot] RAM ... -> cabem N bot(s)`).
+  Com 2 GB (ex.: `nf-compute-100-2`, US$24/mês) cabem 3 bots. Sobram overrides
+  `BOT_MEM_MB` (500), `DASH_MEM_RESERVE_MB` (260) e `MEM_LIMIT_MB` (força a RAM).
+  Sem esse limite o container estourava a memória (`OOMKilled`, exit 9) e reiniciava
+  em loop de ~1 h, deixando o freqtrade fora do ar por vários minutos a cada ciclo.
 - `BOT_STATE_DIR`: pasta persistente dos bots dos usuários (padrão
   `/freqtrade/user_data/state/users`).
 - `DASH_USERS_DB`: caminho do SQLite de usuários (padrão
@@ -150,3 +158,18 @@ por dentro da plataforma (port forwarding do Northflank, se quiser abrir pontual
   aumente para o plano de 2 GB (sai do crédito grátis).
 - **HTTP 451 nos logs** → o projeto foi criado em região dos EUA; crie outro projeto em
   `southamerica-east` (não é possível migrar região depois).
+
+### Endereço da dashboard (domínio próprio)
+
+O domínio gerado pelo Northflank tem formato fixo `[porta]--[serviço]--[id].code.run`
+(hoje `web--freqtrade-bot--mnq6nzmv44pp.code.run`) — não dá para escolher `trader.code.run`,
+porque `code.run` é a zona deles. Para um endereço curto é preciso um domínio próprio:
+
+1. Northflank → Account → Domains → **Add domain** (ex.: `safeprag.com`), copiar o TXT e
+   criar no provedor de DNS (Spaceship, no caso de safeprag.com). Verificar.
+2. No mesmo domínio: **Add subdomain** → `trader`.
+3. Criar no DNS a CNAME `trader` → `lb.697ca3a3469390094c765542.northflank.com`.
+4. Serviço `freqtrade-bot` → Configure → Networking → porta `web` (8000) →
+   **Choose a domain** → `trader.safeprag.com` → salvar (TLS automático).
+
+O domínio `code.run` pode ser desligado em `disableNfDomain` depois que o próprio funcionar.
